@@ -51,6 +51,7 @@ end
 describe("the chaperone runner", function()
 	local dir, printed: string, {string}
 	local sys: cli.System
+	local vars: {string: string}
 
 	-- Every argument list the fake love was started with, joined by spaces.
 	local function calls(prefix?: string): {string}
@@ -83,10 +84,14 @@ describe("the chaperone runner", function()
 		sys.print = function(text: string)
 			printed[#printed + 1] = text
 		end
+		vars = {}
 		local real = sys.getenv
 		sys.getenv = function(name: string): string
 			if name == "PWD" then
 				return dir
+			elseif name:match("^CHAPERONE_") then
+				-- only what a test sets, whatever the shell running the specs has
+				return vars[name]
 			end
 			return real(name)
 		end
@@ -104,6 +109,34 @@ describe("the chaperone runner", function()
 		assert.are.equal("chaperone scm", printed[2])
 		assert.are.equal(2, cli.main({ "run", "--nope" }, sys))
 		assert.matches('unknown option "%-%-nope"', printed[3])
+	end)
+
+	it("reads chaperone.config.lua, which the command line and the environment override", function()
+		write(dir .. "/game/e2e/a_e2e.lua", "")
+		write(dir .. "/game/e2e/b_e2e.lua", "")
+		write(dir .. "/chaperone.config.lua", 'return { game = "game", only = { "a_e2e" }, seed = 3, workers = 1 }')
+		assert.are.equal(0, run("run"))
+		assert.matches("e2e.a_e2e .*%-%-seed 3$", calls()[1])
+		assert.are.equal(1, #calls())
+		vars.CHAPERONE_SEED = "4"
+		assert.are.equal(0, run("run", "b_e2e", "--seed", "9"))
+		assert.matches("e2e.b_e2e .*%-%-seed 4$", calls()[2])
+		-- another file, or none
+		vars.CHAPERONE_SEED = nil
+		write(dir .. "/ci.lua", 'return { game = "game", seed = 5, workers = 1 }')
+		os.execute(("rm -f '%s'/bin/args.*"):format(dir))
+		assert.are.equal(0, run("run", "--config-file", "ci.lua"))
+		assert.matches("%-%-seed 5$", calls()[1])
+		assert.are.equal(2, run("run", "--no-config-file"))
+		assert.matches("has no main.lua", printed[#printed])
+		write(dir .. "/chaperone.config.lua", "return { game = 1 }")
+		assert.are.equal(2, run("run"))
+		assert.are.equal(
+			"chaperone: "
+				.. dir
+				.. "/chaperone.config.lua: game takes a string, not 1\n`chaperone help` lists the options.",
+			printed[#printed]
+		)
 	end)
 
 	it("runs every spec, one process each, and merges their reports", function()

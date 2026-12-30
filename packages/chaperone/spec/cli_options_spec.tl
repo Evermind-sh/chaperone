@@ -89,4 +89,154 @@ describe("chaperone's command line", function()
 			assert.are.equal(why, err)
 		end
 	end)
+
+	it("lists every option with its config key and environment variable", function()
+		for _, o in ipairs(options.OPTIONS) do
+			assert.is_not_nil((options.USAGE:find(o.env, 1, true)))
+			if not o.no_file then
+				assert.is_not_nil((options.USAGE:find(o.key .. ", " .. o.env, 1, true)))
+			end
+		end
+		assert.matches("then the command line, then the environment", options.USAGE)
+	end)
+end)
+
+describe("chaperone's options from a config file and the environment", function()
+	-- A reader that hands back `values` as the file at "/repo/chaperone.config.lua", and remembers what it was asked.
+	local asked: {string}
+	local function file(values: {string: any}): options.Load
+		asked = {}
+		return function(path: string): {string: any}, string, string
+			asked[#asked + 1] = path or "search"
+			return values, "/repo/chaperone.config.lua", nil
+		end
+	end
+
+	it("reads the file, then the command line, then the environment, each over the one before", function()
+		local values: {string: any} = {
+			game = "game",
+			grep = "file",
+			workers = 2,
+			headed = true,
+			seed = 1,
+			only = { "menu" },
+			config = "e2e.config",
+		}
+		local o = options.parse({ "run" }, env({}), file(values))
+		assert.are.same({ "search" }, asked)
+		assert.are.equal("/repo/chaperone.config.lua", o.config_file)
+		assert.are.same({ "/repo/game", "/repo/game/e2e", "file", 2, true, 1 }, {
+			o.game,
+			o.specs,
+			o.grep,
+			o.workers,
+			o.headed,
+			o.seed,
+		})
+		assert.are.same({ "menu" }, o.files)
+		assert.are.equal("e2e.config", o.config)
+
+		o = options.parse({ "run", "shop", "--grep", "cli", "--workers", "3" }, env({}), file(values))
+		assert.are.same({ "shop" }, o.files)
+		assert.are.same({ "cli", 3, true }, { o.grep, o.workers, o.headed })
+
+		o = options.parse({ "run", "shop", "--grep", "cli", "--workers", "3" }, env({
+			CHAPERONE_GREP = "env",
+			CHAPERONE_WORKERS = "4",
+			CHAPERONE_HEADED = "0",
+			CHAPERONE_ONLY = "boot, online loop",
+			CHAPERONE_SEED = "5",
+		}), file(values))
+		assert.are.same({ "env", 4, false, 5 }, { o.grep, o.workers, o.headed, o.seed })
+		assert.are.same({ "boot", "online", "loop" }, o.files)
+	end)
+
+	it("reads booleans from the environment as 1, 0, true or false", function()
+		for raw, want in pairs({ ["1"] = true, ["true"] = true, ["0"] = false, ["false"] = false }) do
+			local o = options.parse({ "run", "--headed" }, env({ CHAPERONE_HEADED = raw }))
+			assert.are.equal(want, o.headed)
+		end
+	end)
+
+	it("keeps CHAPERONE_RECORD for real play: the run's videos are CHAPERONE_RECORD_TESTS", function()
+		assert.is_false(options.parse({ "run" }, env({ CHAPERONE_RECORD = "1" })).record)
+		local o = options.parse({ "run" }, env({ CHAPERONE_RECORD_TESTS = "1", CHAPERONE_RECORD_FRAMES = "true" }))
+		assert.is_true(o.record and o.record_frames)
+	end)
+
+	it("takes the file's relative paths from its folder, and leaves absolute paths and commands alone", function()
+		local o = options.parse(
+			{ "run" },
+			env({}),
+			file({ game = ".", specs = "./build/e2e", snapshots = "/goldens", out = "C:/out", love = "love11" })
+		)
+		assert.are.same({ "/repo", "/repo/build/e2e", "/goldens", "C:/out", "love11" }, {
+			o.game,
+			o.specs,
+			o.snapshots,
+			o.out,
+			o.love,
+		})
+		assert.are.equal("/repo/bin/love", options.parse({ "run" }, env({}), file({ love = "bin/love" })).love)
+		assert.are.equal("\\\\host\\love", options.parse({ "run" }, env({}), file({ love = "\\\\host\\love" })).love)
+	end)
+
+	it("reads the file named on the command line or in the environment, or none", function()
+		local read = file({})
+		options.parse({ "run", "--config-file", "ci.lua" }, env({}), read)
+		options.parse({ "run", "--config-file", "ci.lua" }, env({ CHAPERONE_CONFIG_FILE = "env.lua" }), read)
+		options.parse({ "run", "--no-config-file" }, env({}), read)
+		options.parse({ "run" }, env({ CHAPERONE_NO_CONFIG_FILE = "1" }), read)
+		options.parse({ "help" }, env({}), read)
+		options.parse({ "version" }, env({}), read)
+		assert.are.same({ "ci.lua", "env.lua" }, asked)
+		local o = options.parse({ "run" }, env({}), function(): {string: any}, string, string
+			return nil, nil, nil
+		end)
+		assert.is_nil(o.config_file)
+		local none, why = options.parse({ "run" }, env({}), function(): {string: any}, string, string
+			return nil, nil, "no config file at /x"
+		end)
+		assert.is_nil(none)
+		assert.are.equal("no config file at /x", why)
+	end)
+
+	it("takes the file's spec names for run only", function()
+		local o = options.parse({ "replay", "a.rec" }, env({ CHAPERONE_ONLY = "menu" }), file({ only = { "boot" } }))
+		assert.are.same({ "a.rec" }, o.files)
+	end)
+
+	it("names where a bad value came from", function()
+		local F = "/repo/chaperone.config.lua"
+		local cases: {{string: any}: string} = {
+			[{ colour = "red" }] = F .. ': unknown key "colour"',
+			[({ "x" } as any) as {string: any}] = F .. ': unknown key "1"',
+			[{ config_file = "x.lua" }] = F .. ': unknown key "config_file"',
+			[{ grep = 3 }] = F .. ": grep takes a string, not 3",
+			[{ workers = "two" }] = F .. ': workers takes a number, not "two"',
+			[{ workers = 1.5 }] = F .. ": workers takes a number, not 1.5",
+			[{ workers = 0 }] = F .. ": workers takes 1 or more",
+			[{ headed = "yes" }] = F .. ': headed takes true or false, not "yes"',
+			[{ only = "menu" }] = F .. ': only takes a list of names, not "menu"',
+			[{ only = { 1 } }] = F .. ": only takes a list of names, not a table",
+			[{ only = { a = "menu" } }] = F .. ": only takes a list of names, not a table",
+			[{ record_frames = true }] = F .. ": record_frames needs record",
+		}
+		for values, why in pairs(cases) do
+			local o, err = options.parse({ "run" }, env({}), file(values))
+			assert.is_nil(o)
+			assert.are.equal(why, err)
+		end
+		local vars: {{string: string}: string} = {
+			[{ CHAPERONE_WORKERS = "x" }] = 'CHAPERONE_WORKERS takes a number, not "x"',
+			[{ CHAPERONE_WORKERS = "0" }] = "CHAPERONE_WORKERS takes 1 or more",
+			[{ CHAPERONE_HEADED = "yes" }] = 'CHAPERONE_HEADED takes 1, 0, true or false, not "yes"',
+			[{ CHAPERONE_RECORD_FRAMES = "1" }] = "CHAPERONE_RECORD_FRAMES needs CHAPERONE_RECORD_TESTS",
+		}
+		for vars_, why in pairs(vars) do
+			local o, err = options.parse({ "run" }, env(vars_))
+			assert.is_nil(o)
+			assert.are.equal(why, err)
+		end
+	end)
 end)

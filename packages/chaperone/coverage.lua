@@ -15,6 +15,8 @@ return {
 			.. "The example game's e2e specs cover it.",
 		["src/chaperone/tester.tl"] = "It builds the `t` over the host and the save folder. "
 			.. "Every e2e spec of the example game uses it.",
+		["src/chaperone/cli/bounded.tl"] = "Its lines run under its own step-counting hook, which stands in for the "
+			.. "coverage tool's while they run. cli_config_file_spec runs it to the end and past its limit.",
 		["src/chaperone/cli/kernel32.tl"] = "Raw Win32 calls through LuaJIT's FFI, which only run on Windows. "
 			.. "chaperone.cli.windows, which decides everything over them, is covered with a fake kernel32; "
 			.. "on other systems the spec run checks only that its declarations parse.",

@@ -50,6 +50,7 @@ end)
   - [Project config and fixtures](#project-config-and-fixtures)
   - [Timed and measured runs](#timed-and-measured-runs)
 - [Run specs](#run-specs)
+  - [Configuration file](#configuration-file)
 - [Recordings](#recordings)
   - [UI marks](#ui-marks)
 - [Record and replay real play](#record-and-replay-real-play)
@@ -512,27 +513,29 @@ chaperone run --headed --workers 1         # watch
 xvfb-run -a chaperone run                  # Linux without a display, as in CI
 ```
 
-| Option                | What it does                                                                    |
-| --------------------- | ------------------------------------------------------------------------------- |
-| `--game <dir>`        | The game folder `love` runs (default `.`)                                       |
-| `--specs <dir>`       | The compiled specs (default `<game>/e2e`); its name must be a Lua module name   |
-| `--snapshots <dir>`   | The goldens, one folder per spec file (default `<specs>/__snapshots__`)         |
-| `--out <dir>`         | Reports, failed screenshots and recordings (default `.chaperone`)               |
-| `--grep <text>`       | Only tests whose full title (`group › test`) contains this plain text           |
-| `--update-snapshots`  | Write screenshots as the new goldens                                            |
-| `--save-screenshots`  | Keep each screenshot in the output folder and compare none                      |
-| `--headed`            | Show the window                                                                 |
-| `--workers <n>`       | Processes at once (default: the free cores, at least 2)                         |
-| `--record`            | Record each test's video and timeline                                           |
-| `--record-frames`     | With `run --record`, a PNG sequence per test instead of an MP4                  |
-| `--skip-draw`         | Draw only the frames a test screenshots; ignored with `--headed` and `--record` |
-| `--config <module>`   | The config module (default: `config` in the specs folder, when it exists)       |
-| `--seed <n>`          | The random seed                                                                 |
-| `--clock <seconds>`   | The wall clock's start, in seconds since the epoch                              |
-| `--timeout <seconds>` | The default poll timeout, in game seconds                                       |
-| `--love <command>`    | The LÖVE executable (default `$CHAPERONE_LOVE` or `love`)                       |
-| `--stall <seconds>`   | Kill a spec process that steps no frame for this long (default 600)             |
-| `--wall <seconds>`    | Kill a spec process that runs this long in all (default 7200)                   |
+| Option                 | What it does                                                                                        |
+| ---------------------- | --------------------------------------------------------------------------------------------------- |
+| `--game <dir>`         | The game folder `love` runs (default `.`)                                                           |
+| `--specs <dir>`        | The compiled specs (default `<game>/e2e`); its name must be a Lua module name                       |
+| `--snapshots <dir>`    | The goldens, one folder per spec file (default `<specs>/__snapshots__`)                             |
+| `--out <dir>`          | Reports, failed screenshots and recordings (default `.chaperone`)                                   |
+| `--grep <text>`        | Only tests whose full title (`group › test`) contains this plain text                               |
+| `--update-snapshots`   | Write screenshots as the new goldens                                                                |
+| `--save-screenshots`   | Keep each screenshot in the output folder and compare none                                          |
+| `--headed`             | Show the window                                                                                     |
+| `--workers <n>`        | Processes at once (default: the free cores, at least 2)                                             |
+| `--record`             | Record each test's video and timeline                                                               |
+| `--record-frames`      | With `run --record`, a PNG sequence per test instead of an MP4                                      |
+| `--skip-draw`          | Draw only the frames a test screenshots; ignored with `--headed` and `--record`                     |
+| `--config <module>`    | The config module (default: `config` in the specs folder, when it exists)                           |
+| `--seed <n>`           | The random seed                                                                                     |
+| `--clock <seconds>`    | The wall clock's start, in seconds since the epoch                                                  |
+| `--timeout <seconds>`  | The default poll timeout, in game seconds                                                           |
+| `--love <command>`     | The LÖVE executable (default `love`)                                                                |
+| `--stall <seconds>`    | Kill a spec process that steps no frame for this long (default 600)                                 |
+| `--wall <seconds>`     | Kill a spec process that runs this long in all (default 7200)                                       |
+| `--config-file <path>` | Read this file instead of the `chaperone.config.lua` found from here ([below](#configuration-file)) |
+| `--no-config-file`     | Read no `chaperone.config.lua`                                                                      |
 
 The exit code is 0 when everything passed, 1 when a test failed or a process crashed, and 2 for a mistake in the command
 line or setup. `chaperone help` prints the options and `chaperone version` the version.
@@ -552,6 +555,77 @@ How a run stays fast:
 
 The window is made borderless and placed far outside every display before it opens, so it doesn't flash or take focus.
 On macOS the process also stays out of the Dock.
+
+### Configuration file
+
+Every option above can be checked in as `chaperone.config.lua`, a Lua file that returns a table, and set in the
+environment as `CHAPERONE_<KEY>`. The key is the option's name in snake_case:
+
+```lua
+-- chaperone.config.lua
+return {
+	game = "game",
+	specs = "build/e2e",
+	workers = 4,
+	headed = false,
+	only = { "menu", "online" }, -- the spec names after `chaperone run`
+	config = "e2e.config",
+}
+```
+
+```sh
+CHAPERONE_WORKERS=1 CHAPERONE_HEADED=1 chaperone run
+```
+
+Each place wins over the one before it: **the defaults, then the file, then the command line, then the environment.**
+So a checked-in file holds the project's settings, a flag changes one run, and a variable (say in CI) wins over both.
+
+- **Finding it.** chaperone reads the `chaperone.config.lua` in the folder it runs in, or else the nearest one above
+  it, stopping at the repository's root (the folder with `.git`). `--config-file <path>` or `CHAPERONE_CONFIG_FILE`
+  names another file; `--no-config-file` or `CHAPERONE_NO_CONFIG_FILE=1` reads none. `help` and `version` read none.
+- **Paths** in the file (`game`, `specs`, `snapshots`, `out`, and `love` when it has a `/`) are from the file's folder;
+  on the command line and in the environment they are from the folder chaperone runs in.
+- **Values** are checked as the command line checks them: `workers = "4"` is refused, as `--workers four` is. In the
+  environment, booleans are `1`, `0`, `true` or `false` (so `CHAPERONE_HEADED=0` turns off a file's `headed = true`),
+  and `CHAPERONE_ONLY` takes spec names separated by commas or spaces.
+- **Errors** name where the value came from: `chaperone.config.lua: workers takes a number, not "four"`,
+  `--workers takes 1 or more`, `CHAPERONE_HEADED takes 1, 0, true or false, not "yes"`. A key the file doesn't know is
+  refused with its name, so a misspelt option can't be ignored quietly.
+- **It is data.** The file runs with nothing in reach: no globals (`os`, `io`, `require`), no string methods, no
+  bytecode, and a limit on the steps it takes. It can compute a value from another but can't read the machine.
+
+| Key                | Environment variable         | Command line         |
+| ------------------ | ---------------------------- | -------------------- |
+| `game`             | `CHAPERONE_GAME`             | `--game`             |
+| `specs`            | `CHAPERONE_SPECS`            | `--specs`            |
+| `snapshots`        | `CHAPERONE_SNAPSHOTS`        | `--snapshots`        |
+| `out`              | `CHAPERONE_OUT`              | `--out`              |
+| `only`             | `CHAPERONE_ONLY`             | the spec names       |
+| `grep`             | `CHAPERONE_GREP`             | `--grep`             |
+| `update_snapshots` | `CHAPERONE_UPDATE_SNAPSHOTS` | `--update-snapshots` |
+| `save_screenshots` | `CHAPERONE_SAVE_SCREENSHOTS` | `--save-screenshots` |
+| `headed`           | `CHAPERONE_HEADED`           | `--headed`           |
+| `workers`          | `CHAPERONE_WORKERS`          | `--workers`          |
+| `record`           | `CHAPERONE_RECORD_TESTS`     | `--record`           |
+| `record_frames`    | `CHAPERONE_RECORD_FRAMES`    | `--record-frames`    |
+| `skip_draw`        | `CHAPERONE_SKIP_DRAW`        | `--skip-draw`        |
+| `config`           | `CHAPERONE_CONFIG`           | `--config`           |
+| `seed`             | `CHAPERONE_SEED`             | `--seed`             |
+| `clock`            | `CHAPERONE_CLOCK`            | `--clock`            |
+| `timeout`          | `CHAPERONE_TIMEOUT`          | `--timeout`          |
+| `love`             | `CHAPERONE_LOVE`             | `--love`             |
+| `stall`            | `CHAPERONE_STALL`            | `--stall`            |
+| `wall`             | `CHAPERONE_WALL`             | `--wall`             |
+|                    | `CHAPERONE_CONFIG_FILE`      | `--config-file`      |
+|                    | `CHAPERONE_NO_CONFIG_FILE`   | `--no-config-file`   |
+
+`record` is the one whose variable isn't its key's: `CHAPERONE_RECORD=1` already means recording real play
+([Record and replay real play](#record-and-replay-real-play)), so a run's videos are `CHAPERONE_RECORD_TESTS=1`.
+`chaperone help` lists the same, from the same table the runner reads.
+
+This file is the runner's. The project config, `e2e/config.lua`, still holds the hooks, fixtures and the game's run
+defaults (clock, seed, timeout); the runner's file, command line and environment win over those defaults.
+[examples/nectar-drift](examples/nectar-drift/chaperone.config.lua) has one.
 
 ## Recordings
 
@@ -768,15 +842,15 @@ with `see()`, `pressed(action)`, `released(action)`, `knows(action)`, `frames(n)
 
 ## Environment variables
 
-| Variable               | What it does                                                                               |
-| ---------------------- | ------------------------------------------------------------------------------------------ |
-| `CHAPERONE_LOVE`       | The LÖVE executable the runner starts, when `--love` isn't given                           |
-| `CHAPERONE_RECORD`     | `1` records a normal run of the game for replaying                                         |
-| `CHAPERONE_SAVES`      | With `CHAPERONE_RECORD`, a folder outside the save folder that holds save files            |
-| `CHAPERONE_SAVE_FILES` | The names of the files in it to record, separated by commas                                |
-| `CHAPERONE_PROFILE`    | Milliseconds: profile the updates slower than this in `t:measure`, and frames in `t:timed` |
-| `CHAPERONE_ALLOC`      | `1` counts the bytes each line allocates in `t:measure`                                    |
-| `CHAPERONE_GC_STEP`    | For a game that steps the garbage collector itself: its step in KB. The game reads it      |
+| Variable               | What it does                                                                                         |
+| ---------------------- | ---------------------------------------------------------------------------------------------------- |
+| `CHAPERONE_<KEY>`      | Any runner option, such as `CHAPERONE_LOVE` or `CHAPERONE_WORKERS` ([the list](#configuration-file)) |
+| `CHAPERONE_RECORD`     | `1` records a normal run of the game for replaying                                                   |
+| `CHAPERONE_SAVES`      | With `CHAPERONE_RECORD`, a folder outside the save folder that holds save files                      |
+| `CHAPERONE_SAVE_FILES` | The names of the files in it to record, separated by commas                                          |
+| `CHAPERONE_PROFILE`    | Milliseconds: profile the updates slower than this in `t:measure`, and frames in `t:timed`           |
+| `CHAPERONE_ALLOC`      | `1` counts the bytes each line allocates in `t:measure`                                              |
+| `CHAPERONE_GC_STEP`    | For a game that steps the garbage collector itself: its step in KB. The game reads it                |
 
 chaperone uses `CHAPERONE_GC_STEP` only to refuse `CHAPERONE_ALLOC=1` beside it, since collecting inside a counted frame
 would make the counts wrong.

@@ -20,5 +20,7 @@ It exists to put every part of chaperone to work, so it has a little of everythi
 | Its own `love.run`      | `loop.lua`: a fixed 1/120 s step; `--variable-step` keeps LÖVE's default loop          |
 | Quitting                | Quit in the menu; F5 restarts; closing the window mid-round pauses it first            |
 | UI marks                | `marks.lua`                                                                            |
+| A chaperone config file | `chaperone.config.lua`: `chaperone run` here needs no options                          |
 
-Play it with `love examples/nectar-drift`, and run its specs with `pnpm nx e2e example-nectar-drift`.
+Play it with `love examples/nectar-drift`, and run its specs with `pnpm nx e2e example-nectar-drift`, or with
+`chaperone run` from this folder, which reads `chaperone.config.lua`.
