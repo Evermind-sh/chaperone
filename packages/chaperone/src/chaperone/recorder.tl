@@ -126,9 +126,16 @@ function recorder.stills(dir: string, width: integer, height: integer, fps: numb
 	}, " ")
 end
 
--- The spec-side frames of the stack: chunks under the app's `e2e/` folder (specs, their helpers and the project
--- config), outermost first. `getinfo` is debug.getinfo; `from` is the first level to look at.
-function recorder.stack(getinfo: function(level: integer, what: string): debug.GetInfoTable, from: integer): {Where}
+-- The spec-side frames of the stack: chunks in the run's specs folder (specs, their helpers and the project config),
+-- outermost first, each named from the folder down (`e2e/helpers.lua`). `roots` maps where a chunk's path starts, as
+-- Lua names it, to how the file is shown: by default the `e2e/` folder inside the game (`recorder.roots`). `getinfo`
+-- is debug.getinfo; `from` is the first level to look at.
+function recorder.stack(
+	getinfo: function(level: integer, what: string): debug.GetInfoTable,
+	from: integer,
+	roots?: {string: string}
+): {Where}
+	roots = roots or { ["e2e/"] = "e2e/" }
 	local out: {Where} = {}
 	local level = from
 	while true do
@@ -136,13 +143,31 @@ function recorder.stack(getinfo: function(level: integer, what: string): debug.G
 		if not info then
 			break
 		end
-		local file = info.source and info.source:match("^@(e2e/.*)$")
-		if file and info.currentline and info.currentline > 0 then
-			table.insert(out, 1, { file = file, line = math.floor(info.currentline) })
+		local path = info.source and info.source:match("^@(.*)$")
+		if path and info.currentline and info.currentline > 0 then
+			for root, shown in pairs(roots) do
+				if path:sub(1, #root) == root then
+					table.insert(out, 1, { file = shown .. path:sub(#root + 1), line = math.floor(info.currentline) })
+					break
+				end
+			end
 		end
 		level = level + 1
 	end
 	return out
+end
+
+-- The roots `stack` reads for spec module `spec` (`tests.player_e2e`): its folder inside the game (`tests/`), as LÖVE
+-- names chunks it loads from there, and, when `found` (where Lua's loader finds the module, or nil) is outside the
+-- game, that folder's own path.
+function recorder.roots(spec: string, found?: string): {string: string}
+	local folder = (spec:match("^([%w_]+)%.") or "e2e") .. "/"
+	local roots: {string: string} = { [folder] = folder }
+	local outside = found and found:match("^(.*/" .. folder:gsub("%W", "%%%0") .. ")")
+	if outside then
+		roots[outside] = folder
+	end
+	return roots
 end
 
 local function same(a: {Where}, b: {Where}): boolean

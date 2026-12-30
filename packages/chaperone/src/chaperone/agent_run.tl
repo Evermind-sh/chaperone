@@ -80,7 +80,7 @@ function agent_run.setup(h: host.Host, start: {string: any})
 	-- `love.quit` writes the save without the quit event a `love.event.quit` would queue, which the frame loop
 	-- would turn into a closed window
 	love.quit()
-	love.load({} as {string}, {} as {string})
+	host.load(h, {})
 	host.frame(h)
 	(given(h, "agent_reopen") as function({string: any}))(start)
 	host.frame(h)
@@ -134,6 +134,21 @@ function agent_run.game(h: host.Host): agent.Game, function()
 		log = (given(h, "agent_log") as function(): {agent.Entry}),
 		ask = (given(h, "agent_ask") as function(string, {any}): {string: any}),
 		schema = (given(h, "agent_schema") as function(): {string: any}),
+		-- an act's clicks and taps, on the same virtual mouse and touchscreen a spec uses
+		point = function(kind: string, down: boolean, x: number, y: number, button: integer)
+			if kind == "tap" then
+				if down then
+					h.touch:down("agent", x, y)
+				else
+					h.touch:up("agent")
+				end
+			elseif down then
+				h.mouse:move(x, y)
+				h.mouse:down(button)
+			else
+				h.mouse:up(button)
+			end
+		end,
 	}
 	return game, function()
 		control_module.release_all(control)

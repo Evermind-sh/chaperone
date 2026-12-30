@@ -197,6 +197,8 @@ importers:
 
   examples/basic: {}
 
+  examples/nectar-drift: {}
+
   packages/chaperone: {}
 
 packages:

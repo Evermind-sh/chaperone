@@ -1,6 +1,7 @@
 local assert = require("luassert")
 local args = require("chaperone.args")
 local e2e = require("chaperone")
+local network = require("chaperone.network")
 local runner = require("chaperone.runner")
 
 describe("e2e", function()
@@ -110,6 +111,16 @@ describe("e2e", function()
 			assert.is_true(e2e.measuring())
 			e2e.attach({ "--e2e", "e2e.perf_e2e" })
 			assert.is_false(e2e.measuring())
+		end)
+
+		it("answers a game's own requests from the run's routes, only once an e2e run blocks the network", function()
+			network.current = nil
+			local none, err = e2e.request({ url = "http://x.test/" })
+			assert.is_nil(none)
+			assert.are.equal("not blocked", err)
+			network.install({}, { ["http://x.test/"] = { body = "hi" } }, os.time)
+			assert.are.equal("hi", (e2e.request({ url = "http://x.test/" })).body)
+			network.current = nil
 		end)
 
 		it("knows a replay is an e2e run but not a scripted one", function()

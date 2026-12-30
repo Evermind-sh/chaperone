@@ -1,5 +1,5 @@
 -- The plain files an e2e run reads and writes outside LÖVE's sandbox (goldens, recordings, reports, JSON beside the
--- report): whole files, and the `mkdir -p` the output folders need. Pure Lua `io`, so busted covers it; the save folder
+-- report): whole files, and the folders they go in. Pure Lua `io`, so busted covers it; the save folder
 -- is the driver's business (it goes through love.filesystem).
 local shell = require("chaperone.shell")
 
@@ -24,9 +24,15 @@ function files.write(path: string, contents: string)
 	f:close()
 end
 
--- `mkdir -p path`, quoted for the shell.
+-- Makes the folder `path` and every one above it that is missing: `mkdir -p`, or on Windows cmd's `mkdir`, which
+-- makes the folders above too.
 function files.mkdir(path: string)
-	os.execute("mkdir -p " .. shell.quote(path))
+	if shell.windows then
+		local native = shell.quote_windows((path:gsub("/", "\\")))
+		os.execute("if not exist " .. native .. " mkdir " .. native)
+	else
+		os.execute("mkdir -p " .. shell.quote_sh(path))
+	end
 end
 
 return files

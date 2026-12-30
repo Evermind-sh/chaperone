@@ -224,6 +224,54 @@ describe("e2e agent", function()
 			assert.are.equal("held is a list of action names", at(x, 5).error)
 		end)
 
+		it("clicks and taps the screen after the act's taps, each for one frame", function()
+			local f = fake()
+			f.game.point = function(kind: string, down: boolean, x: number, y: number, button: integer)
+				f.events[#f.events + 1] = ("%s %s %g %g %d"):format(kind, down and "down" or "up", x, y, button)
+			end
+			drive(f, {
+				'{"cmd":"act","pressed":"a","click":{"x":10,"y":20},"tap":[{"x":1,"y":2}],"frames":10}',
+				'{"cmd":"act","click":[{"x":5,"y":6,"button":2}],"frames":0}',
+				nil,
+			})
+			assert.are.same({
+				"press a",
+				"frames 1",
+				"release a",
+				"frames 1",
+				"click down 10 20 1",
+				"frames 1",
+				"click up 10 20 1",
+				"frames 1",
+				"tap down 1 2 1",
+				"frames 1",
+				"tap up 1 2 1",
+				"frames 5",
+				"click down 5 6 2",
+				"frames 1",
+				"click up 5 6 2",
+				"frames 0",
+			}, f.events)
+		end)
+
+		it("refuses a malformed click or tap, and one in a run with no pointer", function()
+			local f = fake()
+			local x = drive(f, {
+				'{"cmd":"act","click":3}',
+				'{"cmd":"act","tap":[{"x":1}]}',
+				'{"cmd":"act","click":{"x":1,"y":2,"button":1.5}}',
+				'{"cmd":"act","tap":[4]}',
+				'{"cmd":"act","click":{"x":1,"y":2}}',
+				nil,
+			})
+			assert.are.same({}, f.events)
+			assert.are.equal("click is a point {x, y} or a list of them", at(x, 2).error)
+			assert.are.equal("tap is a point {x, y} or a list of them", at(x, 3).error)
+			assert.are.equal("click is a point {x, y} or a list of them", at(x, 4).error)
+			assert.are.equal("tap is a point {x, y} or a list of them", at(x, 5).error)
+			assert.are.equal("this run has no pointer to click or tap with", at(x, 6).error)
+		end)
+
 		it("steps no more frames in one act than the run allows", function()
 			local f = fake()
 			local x = drive(f, { '{"cmd":"act","frames":100}', nil }, "far", { max_frames = 10, max_acts = 5 })

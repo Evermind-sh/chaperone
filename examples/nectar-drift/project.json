@@ -1,0 +1,19 @@
+{
+  "name": "example-nectar-drift",
+  "$schema": "../../node_modules/nx/schemas/project-schema.json",
+  "projectType": "application",
+  "implicitDependencies": ["chaperone"],
+  "targets": {
+    "e2e": {
+      "command": "tools/run-dev.sh run --game examples/nectar-drift --out dist/e2e/example-nectar-drift",
+      "dependsOn": [{ "projects": ["chaperone"], "target": "build" }],
+      "cache": true,
+      "inputs": ["default", "^default"],
+      "outputs": ["{workspaceRoot}/dist/e2e/example-nectar-drift"]
+    },
+    "e2e-update": {
+      "command": "tools/run-dev.sh run --game examples/nectar-drift --out dist/e2e/example-nectar-drift --update-snapshots",
+      "dependsOn": [{ "projects": ["chaperone"], "target": "build" }]
+    }
+  }
+}

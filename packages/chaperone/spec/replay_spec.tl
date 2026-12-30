@@ -2,6 +2,7 @@ local assert = require("luassert")
 local clock = require("chaperone.clock")
 local context = require("chaperone.context")
 local input = require("chaperone.input")
+local pointer = require("chaperone.pointer")
 local replay = require("chaperone.replay")
 
 local HEADER: replay.Header = {
@@ -39,10 +40,18 @@ local function session(w: replay.Writer)
 	w:focus(false)
 	w:focus(true)
 	w:frame(0.5, 1767866401)
+	w:mouse_move(10, 20.5, 10, 20.5)
+	w:mouse_down(1, 10, 20.5, 2)
+	w:mouse_up(1, 10, 20.5, 2)
+	w:wheel(0, -1)
+	w:touch_down(1, 5, 6, 0.5)
+	w:touch_move(1, 7, 8, 1)
+	w:touch_up(1, 7, 8, 1)
+	w:frame(0.5, 1767866401)
 end
 
 local SESSION_LINES = {
-	"game-replay 1",
+	"game-replay 2",
 	"seed 42",
 	"clock 1767866400",
 	"mono 2.5",
@@ -64,6 +73,14 @@ local SESSION_LINES = {
 	"focus 0",
 	"focus 1",
 	"wall 1767866401",
+	"frame 0.5",
+	"mouse_move 10 20.5 10 20.5",
+	"mouse_down 1 10 20.5 2",
+	"mouse_up 1 10 20.5 2",
+	"wheel 0 -1",
+	"touch_down 1 5 6 0.5",
+	"touch_move 1 7 8 1",
+	"touch_up 1 7 8 1",
 	"frame 0.5",
 }
 
@@ -104,7 +121,20 @@ describe("e2e replay", function()
 			{ kind = "focus", flag = true },
 			{ kind = "wall", value = 1767866401 },
 			{ kind = "frame", value = 0.5 },
+			{ kind = "mouse_move", x = 10, y = 20.5, dx = 10, dy = 20.5 },
+			{ kind = "mouse_down", button = 1, x = 10, y = 20.5, presses = 2 },
+			{ kind = "mouse_up", button = 1, x = 10, y = 20.5, presses = 2 },
+			{ kind = "wheel", dx = 0, dy = -1 },
+			{ kind = "touch_down", id = 1, x = 5, y = 6, pressure = 0.5 },
+			{ kind = "touch_move", id = 1, x = 7, y = 8, pressure = 1 },
+			{ kind = "touch_up", id = 1, x = 7, y = 8, pressure = 1 },
+			{ kind = "frame", value = 0.5 },
 		}, rec.steps)
+	end)
+
+	it("reads a version 1 recording, from before the mouse and touch", function()
+		local rec = replay.parse("game-replay 1\nseed 1\nclock 10\nmono 0\n---\nkey a\nframe 0.5")
+		assert.are.same({ { kind = "key", name = "a", flag = false }, { kind = "frame", value = 0.5 } }, rec.steps)
 	end)
 
 	it("reads a recording with no arguments, saves or steps", function()
@@ -116,8 +146,8 @@ describe("e2e replay", function()
 	it("names the line of anything that isn't a recording", function()
 		local head = "game-replay 1\nseed 1\nclock 10\nmono 0\n"
 		assert.are.equal("replay line 1: not a chaperone replay", parse_error("PK\3\4"))
-		assert.are.equal("replay line 1: version 2; this build reads 1", parse_error("game-replay 2\n"))
-		assert.are.equal("replay line 1: version nil; this build reads 1", parse_error("game-replay"))
+		assert.are.equal("replay line 1: version 3; this build reads 1 to 2", parse_error("game-replay 3\n"))
+		assert.are.equal("replay line 1: version nil; this build reads 1 to 2", parse_error("game-replay"))
 		assert.are.equal("replay line 2: unknown header line keys", parse_error("game-replay 1\nkeys a\n"))
 		assert.are.equal("replay line 2: not a number: soon", parse_error("game-replay 1\nclock soon\n"))
 		assert.are.equal("replay line 2: not a number: nil", parse_error("game-replay 1\nseed\n"))
@@ -132,6 +162,8 @@ describe("e2e replay", function()
 		assert.are.equal("replay line 6: key takes 1 values", parse_error(head .. "---\nkey a again\n"))
 		assert.are.equal("replay line 6: frame takes 1 values", parse_error(head .. "---\nframe\n"))
 		assert.are.equal("replay line 6: not a number: fast", parse_error(head .. "---\nframe fast\n"))
+		assert.are.equal("replay line 6: not a whole number: 1.5", parse_error(head .. "---\nmouse_down 1.5 0 0 1\n"))
+		assert.are.equal("replay line 6: touch_up takes 4 values", parse_error(head .. "---\ntouch_up 1\n"))
 	end)
 
 	it("plays the steps onto a target, each frame with the wall clock the game saw", function()
@@ -166,6 +198,27 @@ describe("e2e replay", function()
 			frame = function(_: replay.Target, dt: number, wall: number)
 				add(("frame %g %.0f"):format(dt, wall))
 			end,
+			mouse_move = function(_: replay.Target, x: number, y: number, dx: number, dy: number)
+				add(("mouse_move %g %g %g %g"):format(x, y, dx, dy))
+			end,
+			mouse_down = function(_: replay.Target, button: integer, x: number, y: number, presses: integer)
+				add(("mouse_down %d %g %g %d"):format(button, x, y, presses))
+			end,
+			mouse_up = function(_: replay.Target, button: integer, x: number, y: number, presses: integer)
+				add(("mouse_up %d %g %g %d"):format(button, x, y, presses))
+			end,
+			wheel = function(_: replay.Target, dx: number, dy: number)
+				add(("wheel %g %g"):format(dx, dy))
+			end,
+			touch_down = function(_: replay.Target, id: integer, x: number, y: number, pressure: number)
+				add(("touch_down %d %g %g %g"):format(id, x, y, pressure))
+			end,
+			touch_move = function(_: replay.Target, id: integer, x: number, y: number, pressure: number)
+				add(("touch_move %d %g %g %g"):format(id, x, y, pressure))
+			end,
+			touch_up = function(_: replay.Target, id: integer, x: number, y: number, pressure: number)
+				add(("touch_up %d %g %g %g"):format(id, x, y, pressure))
+			end,
 		}
 		replay.play(replay.parse(table.concat(out, "\n")), target)
 		assert.are.same({
@@ -180,6 +233,14 @@ describe("e2e replay", function()
 			"axis leftx -0.25",
 			"focus false",
 			"focus true",
+			"frame 0.5 1767866401",
+			"mouse_move 10 20.5 10 20.5",
+			"mouse_down 1 10 20.5 2",
+			"mouse_up 1 10 20.5 2",
+			"wheel 0 -1",
+			"touch_down 1 5 6 0.5",
+			"touch_move 1 7 8 1",
+			"touch_up 1 7 8 1",
 			"frame 0.5 1767866401",
 		}, log)
 	end)
@@ -224,12 +285,40 @@ describe("e2e replay", function()
 		local function no_frames(_: integer)
 			error("a replay steps only its recorded frames")
 		end
+		local psink: pointer.Sink = {
+			mousemoved = function(x: number, y: number, dx: number, dy: number, istouch: boolean)
+				add(("mousemoved %g %g %g %g%s"):format(x, y, dx, dy, istouch and " touch" or ""))
+			end,
+			mousepressed = function(x: number, y: number, button: integer, istouch: boolean, presses: integer)
+				add(("mousepressed %g %g %d %d%s"):format(x, y, button, presses, istouch and " touch" or ""))
+			end,
+			mousereleased = function(x: number, y: number, button: integer, istouch: boolean, presses: integer)
+				add(("mousereleased %g %g %d %d%s"):format(x, y, button, presses, istouch and " touch" or ""))
+			end,
+			wheelmoved = function(x: number, y: number)
+				add(("wheelmoved %g %g"):format(x, y))
+			end,
+			touchpressed = function(id: any, x: number, y: number, _: number, _: number, pressure: number)
+				add(("touchpressed %s %g %g %g"):format(tostring(id), x, y, pressure))
+			end,
+			touchmoved = function(id: any, x: number, y: number, dx: number, dy: number, pressure: number)
+				add(("touchmoved %s %g %g %g %g %g"):format(tostring(id), x, y, dx, dy, pressure))
+			end,
+			touchreleased = function(id: any, x: number, y: number, _: number, _: number, pressure: number)
+				add(("touchreleased %s %g %g %g"):format(tostring(id), x, y, pressure))
+			end,
+		}
 		local c = clock.new(0)
 		c.mono = 99
+		local mouse = pointer.mouse(psink, no_frames, 1 / 60, function(): number
+			return c.mono
+		end)
 		local t: context.T = {
 			clock = c,
 			keyboard = input.keyboard(sink, no_frames, 1 / 60),
 			gamepad = input.gamepad(sink, no_frames, 1 / 60),
+			mouse = mouse,
+			touch = pointer.touchscreen(psink, no_frames, mouse),
 		}
 		function t:clear()
 			add("clear")
@@ -266,6 +355,21 @@ describe("e2e replay", function()
 			"gamepadaxis leftx -0.25",
 			"focus false",
 			"focus true",
+			"step 0.5 1767866401",
+			"mousemoved 10 20.5 10 20.5",
+			-- the recorded click count, not the one the replay would count
+			"mousepressed 10 20.5 1 2",
+			"mousereleased 10 20.5 1 2",
+			"wheelmoved 0 -1",
+			-- a replayed touch drives the mouse again, as SDL did when it was recorded: close after the double click, a
+			-- third press
+			"touchpressed 1 5 6 0.5",
+			"mousemoved 5 6 -5 -14.5 touch",
+			"mousepressed 5 6 1 3 touch",
+			"touchmoved 1 7 8 2 2 1",
+			"mousemoved 7 8 2 2 touch",
+			"touchreleased 1 7 8 1",
+			"mousereleased 7 8 1 3 touch",
 			"step 0.5 1767866401",
 		}, log)
 	end)

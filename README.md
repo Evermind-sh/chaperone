@@ -34,13 +34,18 @@ end)
 ## Contents
 
 - [Install](#install)
+  - [Supported systems](#supported-systems)
 - [Set up a game](#set-up-a-game)
 - [Write specs](#write-specs)
   - [Time](#time)
   - [Input](#input)
   - [State and saves](#state-and-saves)
+  - [Quitting](#quitting)
+  - [The game's own loop](#the-games-own-loop)
+  - [Sound and the network](#sound-and-the-network)
   - [Expectations](#expectations)
   - [Screenshots](#screenshots)
+    - [Goldens on more than one system](#goldens-on-more-than-one-system)
   - [Tests and hooks](#tests-and-hooks)
   - [Project config and fixtures](#project-config-and-fixtures)
   - [Timed and measured runs](#timed-and-measured-runs)
@@ -66,12 +71,26 @@ luarocks install chaperone
 
 You need:
 
-- macOS or Linux.
+- Linux or macOS. Windows support is experimental: see [supported systems](#supported-systems).
 - LÖVE 11.5. The runner starts `love` from your `PATH`; name another executable with `--love` or `CHAPERONE_LOVE` (on
-  macOS, `/Applications/love.app/Contents/MacOS/love`).
+  macOS, `/Applications/love.app/Contents/MacOS/love`). On Windows it looks for `lovec.exe` (the console build, whose
+  output it can read) or `love.exe` on `PATH`, then in `Program Files\LOVE`.
 - LuaJIT, which LÖVE runs on. Install the rock for it (Lua 5.1): `luarocks --lua-version 5.1 install chaperone` if your
-  LuaRocks defaults to another version.
+  LuaRocks defaults to another version. On Windows the runner must run on LuaJIT: it starts and stops processes
+  through LuaJIT's FFI rather than a shell.
 - ffmpeg on your `PATH`, only for `--record`.
+
+### Supported systems
+
+| System  | Support      | How it is tested                                                                                  |
+| ------- | ------------ | ------------------------------------------------------------------------------------------------- |
+| Linux   | Supported    | CI runs every check on each pull request: Ubuntu 24.04, x86-64, Xvfb and Mesa's software renderer |
+| macOS   | Supported    | The full check is run on macOS during development, but not in CI                                  |
+| Windows | Experimental | Never run on Windows. Its runner is tested only against a stand-in for Windows' system calls      |
+
+On Windows, run chaperone under [WSL](https://learn.microsoft.com/windows/wsl/), which is Linux and so supported.
+The native Windows runner may work, but nothing has checked that it does; if you try it, please report what happens.
+Only LÖVE 11.5 is supported, on every system.
 
 ## Set up a game
 
@@ -116,7 +135,9 @@ chaperone run
 ```
 
 Commit the goldens (`e2e/__snapshots__/`) and ignore `.chaperone/`, where the output goes.
-[examples/basic](examples/basic) is a complete game with specs.
+[examples/basic](examples/basic) is a complete game with specs. [examples/nectar-drift](examples/nectar-drift) is a
+bigger one made up to exercise all of chaperone: menus, a save file, a seed, the clock, gamepad and mouse controls,
+sound, a stencil, an online feature and a main loop of its own.
 
 If you write specs in Teal, compile them to Lua first; the runner only looks for `.lua` files.
 
@@ -138,7 +159,8 @@ between. A second argument to `chaperone.file`, a list of strings, is passed to 
 
 ### Time
 
-Each frame calls `love.update(dt)` and `love.draw()` with the same `dt`, 1/60 s unless the config sets another.
+Each frame calls `love.update(dt)` and `love.draw()` with the same `dt`, 1/60 s unless the config sets another. A game
+with a `love.run` of its own runs that loop instead, a frame at a time ([the game's own loop](#the-games-own-loop)).
 
 | Call                                 | What it does                                                              |
 | ------------------------------------ | ------------------------------------------------------------------------- |
@@ -173,6 +195,24 @@ Input goes through the game's own callbacks (`love.keypressed`, `love.gamepadpre
 |                       | `:axis(name, value)`     | Sets an axis (`leftx`, `triggerleft`, ...) to -1..1 until changed |
 |                       | `:get_axis(name)`        | Reads an axis                                                     |
 
+The mouse and the touchscreen are virtual too. Their events reach the game's `love.mousemoved`, `love.mousepressed`
+(with LÖVE's `istouch` and `presses`, which counts double clicks), `love.mousereleased`, `love.wheelmoved`,
+`love.touchpressed`, `love.touchmoved` and `love.touchreleased`. `love.mouse` (`getPosition`, `isDown`, relative mode,
+visibility and grab) and `love.touch` (`getTouches`, `getPosition`, `getPressure`) report them. As SDL does on a
+desktop, the first finger also moves and presses the mouse's left button, with `istouch` true.
+
+| Call                                    | What it does                                                               |
+| --------------------------------------- | -------------------------------------------------------------------------- |
+| `t:click(x, y, button?)`                | Moves the mouse there and clicks `button` (1, the left, by default)        |
+| `t:click_mark(name, button?)`           | Clicks the middle of the first [UI mark](#ui-marks) of that kind or text   |
+| `t:mouse_move(x, y)`                    | Moves the mouse                                                            |
+| `t:drag(x1, y1, x2, y2, seconds?, b?)`  | Presses at x1, y1, moves to x2, y2 over `seconds` (default 0.25), lets go  |
+| `t:wheel(dx, dy)`                       | Turns the wheel: `dy` positive is up                                       |
+| `t:tap(x, y)`                           | A finger down for one frame                                                |
+| `t:touch_down(id, x, y, pressure?)`     | Puts finger `id` (any value) down; `touch_move` and `touch_up` take the id |
+| `t.mouse:down(b)`, `:up(b)`, `:move_by` | Holds a button, lets go, moves by an offset (only motion in relative mode) |
+| `t.touch.touches`, `t.mouse.x`, `.y`    | The fingers down, in order, and where the mouse is                         |
+
 `t:focus(focused)` tells the game its window gained or lost focus.
 
 ### State and saves
@@ -192,7 +232,74 @@ Each worker process has its own save folder, emptied when the run starts, so a r
 | `t.info`, `t.worker`           | The running test's `path` and `title`, and this process's worker number |
 
 `love.load` has to reset all of the game's state for `t:reload` and `t:reset` to give a clean start. To test closing and
-reopening the game, call `love.quit()` and then `t:reload()`.
+reopening the game, call `t:quit()` and then `t:reload()`.
+
+### Quitting
+
+`love.event.quit(status)` (and `love.event.quit("restart")`) works as in LÖVE: on the next frame `love.quit` runs, and
+unless it returns true to abort, the game has quit. From then on it steps no frames until `t:reload()` or `t:reset()`
+starts it again. A test has to say it expects the quit; one it doesn't expect fails it, with the exit status.
+
+| Call                               | What it does                                                                     |
+| ---------------------------------- | -------------------------------------------------------------------------------- |
+| `t:expect_quit(status?, timeout?)` | Steps frames until the game quits, with `status` (0, 1, `"restart"`) if given    |
+| `t:quit()`                         | Closes the window: `love.quit` runs and may abort; returns whether the game quit |
+
+`t:expect_quit` passes at once for a quit that already happened, so it can follow the press that quits.
+`love.event.push` and `love.event.poll` work on the game's own queue: what it pushes reaches `love.handlers` (or its
+own loop) on the next frame.
+
+### The game's own loop
+
+A game that sets `love.run` (after `chaperone.attach`, as main.lua does) is run on that loop: chaperone keeps its own
+`love.run` in place and calls the game's, and each frame is one call of the step function it returned. `t:reload()`
+calls the game's `love.run` again, which calls `love.load` with the reload's arguments. What the loop gets:
+
+- `love.timer.step()` returns the frame's `dt`, and `love.timer.getTime()` the virtual clock, so a fixed-step
+  accumulator steps as it would at 60 frames a second. `love.timer.sleep` returns at once.
+- `love.event.pump()` does nothing, and `love.event.poll()` yields the game's own events and its quit. Real input is
+  dropped, as always; the virtual keyboard, gamepad, mouse and touch call the game's callbacks directly.
+- What it draws before `love.graphics.present()` lands on the screen canvas, which screenshots read. A frame of the
+  loop always draws, even under `--skip-draw`.
+- A step function that returns a value has quit, with that exit status.
+
+`t:measure` and `t:timed` still call `love.update` and `love.draw` themselves.
+
+### Sound and the network
+
+An e2e run makes no sound and reaches no server.
+
+`love.audio` is virtual: Sources play on the virtual clock, report `isPlaying`, `tell`, looping, volume and pitch as
+LÖVE's do, stop by themselves at their end, and take every other setter without doing anything. Every sound the game
+starts is logged for the test, and on a recording's timeline. `t:reload()` stops them all. `audio = false` in the config
+keeps the real `love.audio`.
+
+| Call                              | What it does                                                                          |
+| --------------------------------- | ------------------------------------------------------------------------------------- |
+| `t:sounds()`                      | The sounds started in this test: `name`, `source`, `at`, `looping`, `volume`, `pitch` |
+| `t:expect_sound(sound, timeout?)` | Steps frames until `sound` plays (its Source, or its file: `"sfx/hit.ogg"`, `"hit"`)  |
+
+The network is blocked. LuaSocket (`socket`, `socket.http` and the rest), `ssl.https` and `enet` are replaced, so a
+request is answered from routes, and fails as an unreachable server's would (`nil, "chaperone: no route for ..."`)
+when none matches. `network = false` in the config leaves the real network to the game.
+
+```lua
+-- e2e/config.lua: answers every test gets
+network = {
+	["GET https://api.example/v1/daily"] = { body = "seed=42" },
+	["https://cdn.example/*"] = { status = 404 }, -- a prefix, any method
+},
+
+-- in a test: for this test only, before the config's
+t:route("POST https://api.example/v1/scores", function(request)
+	return { status = 201, body = "ok" } -- or nil: unreachable; or { error = "timeout" }
+end)
+t:expect(t:requests()[1].body):to_be("score=3")
+```
+
+A game with an HTTP client of its own (a C library, or one in a `love.thread`) can ask chaperone first:
+`chaperone.request({ method = "GET", url = url, headers = {}, body = nil })` returns the routed response in an e2e
+run, and `nil, "not blocked"` outside one, where the game makes the request itself.
 
 ### Expectations
 
@@ -222,14 +329,71 @@ t:poll(function() return game.screen end):to_be("shop")
 ### Screenshots
 
 `t:screenshot(name, opts?)` compares the screen with the golden `<specs>/__snapshots__/<spec>/<name>.png`. The game
-draws into an offscreen canvas the size of its window, so screenshots don't depend on the window being visible.
+draws into an offscreen canvas the size of its window, so screenshots don't depend on the window being visible. That
+canvas has what the window has: a stencil buffer, a depth buffer when `love.conf` sets `t.window.depth`, and the
+window's multisampling. `love.graphics.setCanvas()` means it, and `love.graphics.getCanvas()` answers nil while it is
+the target, as it does for the window.
 
 - `opts.threshold`: how far a channel may differ (0 to 1) and still match. The default, 2/255, absorbs the rounding
   differences between GPUs; 0 asks for an exact match.
 - `opts.max_diff_pixels`: how many pixels may differ, 0 by default.
+- `opts.mask`: parts of the screen to leave out, such as a clock or an animation. Each is a rectangle
+  `{ x =, y =, w =, h = }` in the canvas's pixels, or the name of a [UI mark](#ui-marks): every mark of that kind (`k`)
+  or with that text (`s`) on the frame. Masked parts are painted magenta in the screenshot and in the golden it
+  records, and what the golden has painted is left out too, so a masked element may move. A name that matches no mark
+  fails the screenshot. Naming marks needs the config's `marks`.
+- `opts.anti_aliasing`: lets a differing pixel match when each image has the other's colour within one pixel of it,
+  which is how GPUs differ along the anti-aliased edges of shapes and text. A dot that appears on a flat area still
+  fails.
+- `opts.platform`: keeps this golden per system, as the config's `platform_snapshots` does for all of them.
 
 A mismatch fails the test and leaves `-actual.png` and `-diff.png` files in the output folder, the differing pixels in
 magenta. A missing golden also fails; record it with `--update-snapshots`.
+
+```lua
+t:screenshot("playing", { mask = { "clock", { x = 0, y = 0, w = 64, h = 16 } }, anti_aliasing = true })
+```
+
+#### Goldens on more than one system
+
+GPUs blend edges and text a little differently, so goldens recorded on a laptop may fail in CI. In order of preference:
+
+1. Record them where CI runs. CI on Linux usually draws with Mesa's software renderer under Xvfb, which a container
+   reproduces on any machine (below).
+2. Mask what is drawn differently, turn on `anti_aliasing`, raise `threshold`, or allow a few stray pixels with
+   `max_diff_pixels`.
+3. Keep goldens per system: `platform_snapshots = true` in the config (or `platform = true` on one screenshot) reads
+   and writes them in `__snapshots__/<macos|linux|windows>/<spec>/`, and falls back to the shared
+   `__snapshots__/<spec>/` golden when a system has none of its own.
+4. Use `--save-screenshots` on machines whose pixels you don't want to judge.
+
+To record goldens the way a Linux CI on Ubuntu 24.04 does, build an image once with Docker or Podman:
+
+```dockerfile
+# Dockerfile
+FROM ubuntu:24.04
+# the image leaves out man pages, and the love package's install script links its own
+RUN echo 'path-include=/usr/share/man/man6/love*' > /etc/dpkg/dpkg.cfg.d/zz-love-man && mkdir -p /usr/share/man/man6 \
+ && apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
+    luajit libluajit-5.1-dev build-essential unzip curl ca-certificates love xvfb xauth
+# Ubuntu's own luarocks is too old (see Install); check the tarball's SHA-256 before trusting it
+RUN curl -fsSL https://luarocks.github.io/luarocks/releases/luarocks-3.13.0.tar.gz | tar -xz \
+ && cd luarocks-3.13.0 && ./configure --with-lua=/usr --lua-version=5.1 && make && make install \
+ && cd .. && rm -rf luarocks-3.13.0 && luarocks install chaperone
+```
+
+and run the specs in it from the game's folder (`--platform linux/amd64` matches an x86-64 CI on an Arm machine, but
+slow; `linux/arm64` runs natively, but its Mesa blends some edges differently from x86-64's). `--init` matters:
+without it xvfb-run is the container's first process and waits forever for Xvfb:
+
+```sh
+docker build --platform linux/amd64 -t goldens .
+docker run --rm --init --platform linux/amd64 -v "$PWD:/game" -w /game -e SDL_AUDIODRIVER=dummy goldens \
+  xvfb-run -a -s "-screen 0 1280x1024x24" chaperone run --update-snapshots
+```
+
+In this repository, `tools/linux.sh <command>` does the same with the checkout's own build
+(`CHAPERONE_LINUX_PLATFORM=linux/arm64` runs natively on an Arm machine, for a quick check rather than goldens).
 
 ### Tests and hooks
 
@@ -243,6 +407,10 @@ magenta. A missing golden also fails; record it with `--update-snapshots`.
 | `s:before_each(hook)`, `s:after_each(hook)` | Run around each test, outer groups' first before it and last after it |
 
 After hooks run even when the test failed. A failing `before_all` fails every test in its group.
+
+An error inside the game's `love.draw` or `love.update` fails only its own test. Before the next frame chaperone pops
+the pushes it left, sets the screen back as the target and puts back the graphics state (colour, font, scissor,
+shader, stencil and depth tests, blend mode and the rest) that the last frame to finish ended with.
 
 Keep the tests of a file independent of each other: the runner may split a long file across processes, and each one
 runs `before_all` for its own share.
@@ -278,7 +446,10 @@ return chaperone.config({
 | `clock`                     | The wall clock's start: seconds since the epoch, or a date table read as UTC    |
 | `seed`                      | The random seed `t:reload` uses (default 1)                                     |
 | `identity`                  | `function(base, worker)` returning the save identity, different for each worker |
-| `marks`                     | The game's [UI marks](#ui-marks) module                                         |
+| `marks`                     | The game's [UI marks](#ui-marks) module, for recordings and screenshot masks    |
+| `platform_snapshots`        | Keep goldens per system (`__snapshots__/<platform>/`), falling back to shared   |
+| `audio`                     | `false` keeps the real `love.audio` (default: a silent one that logs sounds)    |
+| `network`                   | Routes answering the game's requests, or `false` for the real network           |
 
 `--seed`, `--clock` and `--timeout` override the config.
 
@@ -402,16 +573,16 @@ A timeline line looks like this:
 { "f": 12, "t": 0.2, "mono": 1.45, "wall": 1773478801.45, "stack": [{ "file": "e2e/player_e2e.lua", "line": 11 }] }
 ```
 
-| Field          | Meaning                                                                                   |
-| -------------- | ----------------------------------------------------------------------------------------- |
-| `f`, `t`       | The frame's number from 0, and its time in the video in seconds                           |
-| `mono`, `wall` | The game's clocks                                                                         |
-| `stack`        | The spec lines running, outermost first; written only when it changed since the last line |
-| `events`       | What happened since the last frame, each with a `kind`                                    |
-| `end`          | True on the last line, which also has the test's `status` and `error`                     |
+| Field          | Meaning                                                                                                                   |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `f`, `t`       | The frame's number from 0, and its time in the video in seconds                                                           |
+| `mono`, `wall` | The game's clocks                                                                                                         |
+| `stack`        | The spec lines running, outermost first, from files in the specs folder; written only when it changed since the last line |
+| `events`       | What happened since the last frame, each with a `kind`                                                                    |
+| `end`          | True on the last line, which also has the test's `status` and `error`                                                     |
 
-Event kinds are `key`, `key_up`, `text`, `button`, `button_up`, `axis`, `clock`, `reload`, `screenshot`, `ui` and
-`mark`. `t:mark(name)` adds a `mark` event of your own, for example to cut a video on; it does nothing when not
+Event kinds are `key`, `key_up`, `text`, `button`, `button_up`, `axis`, `mouse_move`, `mouse_down`, `mouse_up`,
+`wheel`, `touch_down`, `touch_move`, `touch_up`, `sound`, `quit`, `clock`, `reload`, `screenshot`, `ui` and `mark`. `t:mark(name)` adds a `mark` event of your own, for example to cut a video on; it does nothing when not
 recording.
 
 ### UI marks
@@ -453,16 +624,20 @@ game keeps saves elsewhere, name them with `CHAPERONE_SAVES` (the folder) and `C
 separated by commas). They are restored into the save folder under the same names. Check what a save contains before
 sharing a recording.
 
+The mouse, its wheel and the touchscreen are recorded and replayed too. Touch ids, which LÖVE makes anew each run, are
+numbered from 1 in the order fingers went down; the mouse events SDL makes from a touch are not recorded, since the
+replayed touch makes them again.
+
 Anything else the game reads is not recorded: the network, other files, or the time read by other means.
 
 ### The .replay format
 
-Version 1 is text, one item per line, words separated by spaces. Names and text are percent-escaped (`%20` is a space,
+Version 2 is text, one item per line, words separated by spaces. Names and text are percent-escaped (`%20` is a space,
 `%25` a percent sign). Numbers have 17 significant digits, so they read back exactly.
 
 | Line                   | Meaning                                                           |
 | ---------------------- | ----------------------------------------------------------------- |
-| `game-replay 1`        | The format's name and version; always the first line              |
+| `game-replay 2`        | The format's name and version; always the first line              |
 | `seed <n>`             | The seed of `love.math` and `math.random`                         |
 | `clock <seconds>`      | `os.time()` at `love.load`                                        |
 | `mono <seconds>`       | `love.timer.getTime()` at `love.load`                             |
@@ -478,6 +653,18 @@ Version 1 is text, one item per line, words separated by spaces. Names and text 
 | `focus 0`, `focus 1`   | `love.focus`                                                      |
 | `wall <seconds>`       | `os.time()` changed; the frames after this line see the new value |
 | `frame <dt>`           | One `love.update(dt)`, after the events above it                  |
+
+Version 2 added the mouse and touch lines, and chaperone reads version 1 files as before:
+
+| Line                           | Meaning                                                                |
+| ------------------------------ | ---------------------------------------------------------------------- |
+| `mouse_move <x> <y> <dx> <dy>` | `love.mousemoved`; the pointer ends at x, y                            |
+| `mouse_down <b> <x> <y> <n>`   | `love.mousepressed` of button `b` at x, y, its `n`th click in a row    |
+| `mouse_up <b> <x> <y> <n>`     | `love.mousereleased`                                                   |
+| `wheel <dx> <dy>`              | `love.wheelmoved`                                                      |
+| `touch_down <id> <x> <y> <p>`  | `love.touchpressed` of finger `id` (numbered from 1) with pressure `p` |
+| `touch_move <id> <x> <y> <p>`  | `love.touchmoved`                                                      |
+| `touch_up <id> <x> <y> <p>`    | `love.touchreleased`                                                   |
 
 ## Agent mode
 
@@ -514,6 +701,7 @@ stdin and reads replies from stdout, one JSON object per line. The game stands s
 | ------------------------------------------------------------------------ | ------------------------------------- |
 | `{"cmd": "observe"}`                                                     | An observation                        |
 | `{"cmd": "act", "held": [], "pressed": [], "released": [], "frames": n}` | An observation, after stepping        |
+| `{"cmd": "act", "click": {"x": 10, "y": 20}, "tap": [...]}`              | The same, after clicking or tapping   |
 | `{"cmd": "shoot"}`                                                       | `{"ok": true, "type": "shot", ...}`   |
 | `{"cmd": "ask", "sql": "SELECT ...", "params": []}`                      | `{"ok": true, "type": "answer", ...}` |
 | `{"cmd": "schema"}`                                                      | `{"ok": true, "type": "schema", ...}` |
@@ -533,6 +721,9 @@ In an `act`, names are the game's actions, not keys, and every field is optional
 - `pressed` is tapped: each goes down for one frame, in order, with a frame between taps. The taps count towards
   `frames`.
 - `released` comes up before the frames step, or after them if the same act also holds it.
+- `click` and `tap` are points on the screen, `{"x": 10, "y": 20}` or a list of them; a click may name its
+  `button` (1, the left, by default). Each goes down for one frame after the `pressed` taps, in the order given, and
+  counts towards `frames` the same way.
 - `frames` is how many to step (default 1).
 
 An observation has `state` (what the game shows the agent), `changes` (what its event log gained since the last one),
@@ -592,19 +783,11 @@ would make the counts wrong.
 
 ## Limits
 
-- LÖVE 11.5 on macOS or Linux. Windows is not supported: the runner needs `sh`.
-- The mouse and touch are not simulated, in specs or in replays. Sound and the network are not replaced.
-- The game's own `love.run` is not used in a spec; chaperone's loop calls `love.update` and `love.draw`.
-- The offscreen canvas has no stencil buffer, so `love.graphics.stencil` raises an error when drawing straight to the
-  screen. Drawing into a canvas of your own that has one works.
-- After an error inside `love.draw`, later tests in the same file can fail too. Fix the first failure first.
-- `love.event.quit()` during a spec counts as the window being closed and fails the test. Call `love.quit()` to test
-  what the game does when it closes.
-- GPUs draw blended edges and text differently. If goldens recorded on one machine fail on another, record them where
-  CI runs, raise `threshold`, or use `--save-screenshots` on the other machine.
-- A timeline's `stack` is filled only for specs in a folder named `e2e` inside the game.
-- `chaperone replay` and `chaperone agent` find the config by themselves only at `e2e/config.lua` in the game. Pass
-  `--config` for another place.
+- Code in a `love.thread` or a C library has its own network modules, which chaperone can't replace. Have it ask
+  [`chaperone.request`](#sound-and-the-network) first, or expose a seam a spec can stub.
+- GPUs draw blended edges and text differently, which chaperone can't change. If goldens recorded on one machine fail
+  on another, see [goldens on more than one system](#goldens-on-more-than-one-system).
+- Windows is experimental and untested on Windows itself ([supported systems](#supported-systems)). Use WSL.
 
 ## Contributing
 

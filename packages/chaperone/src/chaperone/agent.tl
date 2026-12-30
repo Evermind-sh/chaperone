@@ -39,6 +39,10 @@ local record agent
 		-- can't time them.
 		-- @optional
 		perf: function(): agent.Perf
+		-- Puts the mouse's `button` (kind "click") or a finger (kind "tap") down at x, y, or lifts it (`down` false),
+		-- for an act's `click` and `tap`; nil when the run has no pointer.
+		-- @optional
+		point: function(kind: string, down: boolean, x: number, y: number, button: integer)
 	end
 
 	-- What one act's frames cost on the machine running the game: each a full frame (update, draw, present) timed on
@@ -240,6 +244,33 @@ local function act(game: agent.Game, command: wire.Command, options: agent.Optio
 	if not ok then
 		return tostring(held)
 	end
+	-- `click` and `tap`: a point `{"x": 10, "y": 20}` (a click may name its `button`, 1 the left), or a list of them
+	local pointed: {{string: any}} = {}
+	for _, kind in ipairs({ "click", "tap" }) do
+		local v = command[kind]
+		if v ~= nil then
+			if type(v) ~= "table" then
+				return ("%s is a point {x, y} or a list of them"):format(kind)
+			end
+			local list = (v as {string: any}).x ~= nil and { v as {string: any} } or v as {{string: any}}
+			for _, p in ipairs(list) do
+				if type(p) ~= "table" then
+					return ("%s is a point {x, y} or a list of them"):format(kind)
+				end
+				local button = p.button or 1
+				if type(p.x) ~= "number"
+					or type(p.y) ~= "number"
+					or type(button) ~= "number"
+					or (button as number) % 1 ~= 0 then
+					return ("%s is a point {x, y} or a list of them"):format(kind)
+				end
+				pointed[#pointed + 1] = { kind = kind, x = p.x, y = p.y, button = button }
+			end
+		end
+	end
+	if #pointed > 0 and not game.point then
+		return "this run has no pointer to click or tap with"
+	end
 	if game.knows then
 		for _, list in ipairs({ held, pressed, released }) do
 			for _, action in ipairs(list) do
@@ -278,16 +309,39 @@ local function act(game: agent.Game, command: wire.Command, options: agent.Optio
 	-- pressed on one frame, all but one would be lost. A tap is never held for the whole act either: a button read
 	-- on release (a short press opens a map, say) would answer only on the next act. The taps' frames count towards
 	-- the act's; an act asking for fewer still takes them.
-	for i, action in ipairs(taps) do
+	-- clicks and taps of the screen are taps too, after the actions', in the order the act lists them
+	local presses: {{function(), function()}} = {}
+	for _, action in ipairs(taps) do
+		presses[#presses + 1] = {
+			function()
+				game.pressed(action)
+			end,
+			function()
+				game.released(action)
+			end,
+		}
+	end
+	for _, p in ipairs(pointed) do
+		local kind, x, y, button = p.kind as string, p.x as number, p.y as number, math.floor(p.button as number)
+		presses[#presses + 1] = {
+			function()
+				game.point(kind, true, x, y, button)
+			end,
+			function()
+				game.point(kind, false, x, y, button)
+			end,
+		}
+	end
+	for i, press in ipairs(presses) do
 		if i > 1 then
 			game.frames(1)
 		end
-		game.pressed(action)
+		press[1]()
 		game.frames(1)
-		game.released(action)
+		press[2]()
 	end
-	if #taps > 0 then
-		steps = math.max(0, steps - (2 * #taps - 1))
+	if #presses > 0 then
+		steps = math.max(0, steps - (2 * #presses - 1))
 	end
 	game.frames(steps)
 	for _, action in ipairs(after) do

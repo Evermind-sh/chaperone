@@ -16,6 +16,7 @@ describe("e2e config", function()
 		assert.are.equal("/a/dist/e2e/game", config.absolute("dist/e2e/game", "/a"))
 		assert.are.equal("/a/dist/e2e/game", config.absolute("./dist/e2e/game", "/a/"))
 		assert.are.equal("/b/out", config.absolute("/b/out", "/a"))
+		assert.are.equal("C:/b/out", config.absolute("C:/b/out", "C:/a"))
 		assert.are_not.equal(
 			config.place(config.absolute("dist/e2e/game", "/a")),
 			config.place(config.absolute("dist/e2e/game", "/b"))

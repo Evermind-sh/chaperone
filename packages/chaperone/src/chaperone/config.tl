@@ -7,6 +7,7 @@
 --
 -- Every field is optional; command-line options override the run defaults.
 local context = require("chaperone.context")
+local type network = require("chaperone.network")
 local runner = require("chaperone.runner")
 
 local record config
@@ -72,9 +73,22 @@ local record config
 		clock: number | os.DateTable
 		-- @optional
 		seed: integer
-		-- The game's UI marks, written into each recorded frame's timeline.
+		-- The game's UI marks, written into each recorded frame's timeline and named by screenshot masks.
 		-- @optional
 		marks: Marks
+		-- Keep goldens per system, in `<snapshots>/<platform>/<spec>/` (macos, linux, windows), for a game that
+		-- draws differently on each; a missing one falls back to the shared golden.
+		-- @optional
+		platform_snapshots: boolean
+		-- Replace love.audio with a silent one on the virtual clock that logs every sound (`t:sounds()`); default true.
+		-- Turn off to hear the game.
+		-- @optional
+		audio: boolean
+		-- The network's answers: routes from "[METHOD ]url" (or a prefix ending in "*") to a response, or a function of
+		-- the request that returns one (chaperone.network). An e2e run blocks the network by default, so a request no
+		-- route answers fails as an unreachable server's would; `false` leaves the real network to the game.
+		-- @optional
+		network: boolean | {string: network.Route}
 	end
 end
 
@@ -91,7 +105,8 @@ end
 -- `out` as an absolute path, `cwd` the folder a relative one is under. A run started by hand with `--out dist/e2e/x`
 -- would otherwise hash the same in every checkout, and two checkouts' runs would share one save folder.
 function config.absolute(out: string, cwd: string): string
-	if out:sub(1, 1) == "/" then
+	-- "/x", or on Windows "C:/x" or "C:\\x"
+	if out:sub(1, 1) == "/" or out:match("^%a:[/\\]") then
 		return out
 	end
 	return (cwd:gsub("/+$", "")) .. "/" .. out:gsub("^%./", "")

@@ -18,6 +18,23 @@ describe("shell.quote", function()
 	end)
 end)
 
+describe("shell.quote on Windows", function()
+	it("leaves a plain word bare and quotes the rest as the C runtime reads them", function()
+		assert.are.equal("plain", shell.quote_windows("plain"))
+		assert.are.equal('""', shell.quote_windows(""))
+		assert.are.equal('"a b"', shell.quote_windows("a b"))
+		assert.are.equal('"say \\"hi\\""', shell.quote_windows('say "hi"'))
+		assert.are.equal('"x\\\\\\"y"', shell.quote_windows('x\\"y'))
+		assert.are.equal('"end dir\\\\"', shell.quote_windows("end dir\\"))
+		local was = shell.windows
+		shell.windows = true
+		assert.are.equal('"a b"', shell.quote("a b"))
+		shell.windows = false
+		assert.are.equal("'a b'", shell.quote("a b"))
+		shell.windows = was
+	end)
+end)
+
 describe("shell.quiet", function()
 	it("answers what the call returns", function()
 		assert.are.equal(3, shell.quiet(0, function(): integer

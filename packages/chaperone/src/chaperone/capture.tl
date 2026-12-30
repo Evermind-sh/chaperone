@@ -5,6 +5,7 @@
 -- Covered by the example game's e2e specs (examples/basic/e2e/).
 local files = require("chaperone.files")
 local replay = require("chaperone.replay")
+local takeover = require("chaperone.takeover")
 
 local record capture
 	record Options
@@ -28,6 +29,13 @@ local NAMES = {
 	"gamepadreleased",
 	"gamepadaxis",
 	"focus",
+	"mousemoved",
+	"mousepressed",
+	"mousereleased",
+	"wheelmoved",
+	"touchpressed",
+	"touchmoved",
+	"touchreleased",
 }
 
 local function encode(contents: string): string
@@ -156,6 +164,60 @@ function capture.start(write: function(line: string), opts?: capture.Options): f
 		end
 		call("focus", focused)
 	end
+	-- A mouse event SDL made from a touch (`istouch`) is not recorded: the replayed touch makes it again.
+	cb.mousemoved = function(x: number, y: number, dx: number, dy: number, istouch: boolean)
+		if loaded and not istouch then
+			w:mouse_move(x, y, dx, dy)
+		end
+		call("mousemoved", x, y, dx, dy, istouch)
+	end
+	cb.mousepressed = function(x: number, y: number, button: integer, istouch: boolean, presses: integer)
+		if loaded and not istouch then
+			w:mouse_down(button, x, y, presses)
+		end
+		call("mousepressed", x, y, button, istouch, presses)
+	end
+	cb.mousereleased = function(x: number, y: number, button: integer, istouch: boolean, presses: integer)
+		if loaded and not istouch then
+			w:mouse_up(button, x, y, presses)
+		end
+		call("mousereleased", x, y, button, istouch, presses)
+	end
+	cb.wheelmoved = function(x: number, y: number)
+		if loaded then
+			w:wheel(x, y)
+		end
+		call("wheelmoved", x, y)
+	end
+	-- A touch's id is LÖVE's light userdata, different every run: the recording numbers fingers from 1 instead.
+	local fingers: {any: integer} = {}
+	local next_finger = 0
+	local function finger(id: any): integer
+		if not fingers[id] then
+			next_finger = next_finger + 1
+			fingers[id] = next_finger
+		end
+		return fingers[id]
+	end
+	cb.touchpressed = function(id: any, x: number, y: number, dx: number, dy: number, pressure: number)
+		if loaded then
+			w:touch_down(finger(id), x, y, pressure)
+		end
+		call("touchpressed", id, x, y, dx, dy, pressure)
+	end
+	cb.touchmoved = function(id: any, x: number, y: number, dx: number, dy: number, pressure: number)
+		if loaded then
+			w:touch_move(finger(id), x, y, pressure)
+		end
+		call("touchmoved", id, x, y, dx, dy, pressure)
+	end
+	cb.touchreleased = function(id: any, x: number, y: number, dx: number, dy: number, pressure: number)
+		if loaded then
+			w:touch_up(finger(id), x, y, pressure)
+			fingers[id] = nil
+		end
+		call("touchreleased", id, x, y, dx, dy, pressure)
+	end
 	return function()
 		for _, name in ipairs(NAMES) do
 			cb[name] = real[name]
@@ -167,8 +229,14 @@ end
 -- (main.lua defines them after `e2e.attach` runs) are the ones recorded. Lines are written once a second of wall
 -- clock, on quitting and before the error screen, so a crash keeps everything up to it.
 function capture.install()
-	local run = love.run
-	love.run = function(): function(): number | string | nil
+	local default_run = love.run
+	-- a love.run main.lua sets after this one is kept, and run in this one's place, so it is still recorded
+	local theirs: function(): any
+	local function run(): function(): number | string | nil
+		local game_run = (theirs() or default_run) as function(): function(): number | string | nil
+		return game_run()
+	end
+	theirs = takeover.field(love as table, "run", function(): function(): number | string | nil
 		love.filesystem.createDirectory("recordings")
 		local path = "recordings/" .. (os.date("%Y%m%d-%H%M%S") as string) .. ".replay"
 		local buffer: {string} = {}
@@ -199,7 +267,7 @@ function capture.install()
 			return errorhandler(msg)
 		end
 		return run()
-	end
+	end)
 end
 
 return capture
