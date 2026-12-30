@@ -13,3 +13,6 @@ lua_modules/
 .chaperone/
 .scratch/
 *.rock
+
+.env
+.idea
