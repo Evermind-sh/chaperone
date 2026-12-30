@@ -80,7 +80,12 @@ On Linux without a display, put `xvfb-run -a` before the commands that start LÖ
 - **The README is part of the change.** Update it when an option, a method, a file format or a limit changes.
 
 Goldens are compared with a small tolerance for GPU differences. Look at each changed image before committing it, and
-say in the pull request why it changed.
+say in the pull request why it changed. CI draws on Linux with Mesa's software renderer; `tools/linux.sh` runs a command
+in that same setup in a container (Docker or Podman), for checking or recording goldens the way CI sees them:
+
+```sh
+tools/linux.sh tools/run-dev.sh run --game examples/nectar-drift --out dist/linux/nectar-drift
+```
 
 ## Pull requests
 

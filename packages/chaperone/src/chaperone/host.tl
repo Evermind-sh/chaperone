@@ -9,6 +9,7 @@
 local args = require("chaperone.args")
 local clock = require("chaperone.clock")
 local config = require("chaperone.config")
+local graphics = require("chaperone.graphics")
 local input = require("chaperone.input")
 local measure = require("chaperone.measure")
 local recorder = require("chaperone.recorder")
@@ -38,8 +39,15 @@ local record host
 		-- made in love.run, once the window exists.
 		screen: love.graphics.Canvas
 		record_canvas: love.graphics.Canvas
-		-- LÖVE's own setCanvas, which the game's is redirected around (chaperone.virtual).
+		-- What "the screen" is as a canvas setup: the screen canvas with its stencil (and depth) canvas.
+		screen_target: love.graphics.CanvasSetup
+		-- LÖVE's own setCanvas and getCanvas, which the game's are redirected around (chaperone.virtual).
 		real_set_canvas: function(...: any)
+		real_get_canvas: function(): love.graphics.Canvas
+		-- The graphics state after the last frame that drew without an error, and whether a frame since raised
+		-- partway, leaving the state wherever it stopped (chaperone.graphics).
+		kept: graphics.State
+		dirty: boolean
 		-- Set in love.run when the run records.
 		rec: recorder.Recorder
 		-- A replayed frame's dt, else the run's.
@@ -89,6 +97,8 @@ function host.new(o: args.Options, exposed: function(name: string): any, cfg: co
 		real_time = love.timer.getTime,
 		real_date = real_date,
 		real_set_canvas = love.graphics.setCanvas as function(...: any),
+		real_get_canvas = (love.graphics.getCanvas as function(): love.graphics.Canvas),
+		dirty = false,
 		frame_dt = dt,
 		update_ms = 0,
 		closed = false,
@@ -120,19 +130,60 @@ function host.record_frame(h: host.Host)
 	img:release()
 end
 
+-- Makes the screen canvas the game draws into, the size of the window and with what the window has: a stencil, a
+-- depth buffer when love.conf asked for one, and its multisampling. Called in love.run, once the window exists.
+function host.make_screen(h: host.Host)
+	local width, height, flags = love.window.getMode()
+	local setup = graphics.screen(flags as graphics.WindowFlags, love.graphics.getCanvasFormats() as {string: boolean})
+	local msaa = setup.msaa > 0 and setup.msaa or nil
+	h.screen = love.graphics.newCanvas(width, height, { msaa = msaa })
+	h.screen:setFilter("nearest", "nearest")
+	local target: love.graphics.CanvasSetup = { (h.screen as love.graphics.RenderTargetSetup) }
+	if setup.depthstencil then
+		target.depthstencil = love.graphics.newCanvas(width, height, {
+			format = setup.depthstencil as love.image.PixelFormat,
+			msaa = msaa,
+		}) as love.graphics.RenderTargetSetup
+	end
+	h.screen_target = target
+end
+
+-- After a frame raised partway through drawing or updating: unwinds the pushes it left and puts back the state the
+-- last good frame ended with, drawing to the window again.
+function host.recover(h: host.Host)
+	if not h.dirty then
+		return
+	end
+	h.dirty = false
+	local real_set_canvas = h.real_set_canvas
+	graphics.recover(love.graphics as graphics.Functions, h.kept, function()
+		real_set_canvas()
+	end)
+end
+
+-- Draws the game into the screen canvas, and nothing else: no recording, no window. The graphics state it ends in is
+-- kept for `recover`.
+function host.render(h: host.Host)
+	host.recover(h)
+	love.graphics.origin()
+	h.dirty = true
+	h.real_set_canvas(h.screen_target)
+	love.graphics.clear(love.graphics.getBackgroundColor())
+	if love.draw then
+		love.draw()
+	end
+	h.kept = graphics.capture(love.graphics as graphics.Functions)
+	h.dirty = false
+	h.real_set_canvas()
+end
+
 -- Draws the game into the screen canvas and presents it: also recorded when recording and copied to the window when
 -- headed.
 function host.draw(h: host.Host)
 	if not love.graphics.isActive() then
 		return
 	end
-	love.graphics.origin()
-	h.real_set_canvas(h.screen)
-	love.graphics.clear(love.graphics.getBackgroundColor())
-	if love.draw then
-		love.draw()
-	end
-	h.real_set_canvas()
+	host.render(h)
 	if h.rec then
 		host.record_frame(h)
 	end
@@ -156,6 +207,8 @@ function host.frame(h: host.Host, dt?: number, wall?: number)
 		io.stderr:write("\0e2e-alive\n")
 	end
 	h.since_beat = since_beat
+	-- before anything else: LÖVE refuses to pump events while a canvas a raising frame left is still set
+	host.recover(h)
 	love.event.pump()
 	for name in love.event.poll() do
 		if name == "quit" then
@@ -174,7 +227,10 @@ function host.frame(h: host.Host, dt?: number, wall?: number)
 	end
 	if love.update then
 		local before = real_time()
+		-- a game may draw into its own canvases here, so a raise leaves the graphics state as dirty as one in love.draw
+		h.dirty = true
 		love.update(frame_dt)
+		h.dirty = false
 		h.update_ms = (real_time() - before) * 1000
 	end
 	h.drawn = false

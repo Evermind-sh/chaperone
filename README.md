@@ -209,14 +209,65 @@ t:poll(function() return game.screen end):to_be("shop")
 ### Screenshots
 
 `t:screenshot(name, opts?)` compares the screen with the golden `<specs>/__snapshots__/<spec>/<name>.png`. The game
-draws into an offscreen canvas the size of its window, so screenshots don't depend on the window being visible.
+draws into an offscreen canvas the size of its window, so screenshots don't depend on the window being visible. That
+canvas has what the window has: a stencil buffer, a depth buffer when `love.conf` sets `t.window.depth`, and the
+window's multisampling. `love.graphics.setCanvas()` means it, and `love.graphics.getCanvas()` answers nil while it is
+the target, as it does for the window.
 
 - `opts.threshold`: how far a channel may differ (0 to 1) and still match. The default, 2/255, absorbs the rounding
   differences between GPUs; 0 asks for an exact match.
 - `opts.max_diff_pixels`: how many pixels may differ, 0 by default.
+- `opts.mask`: parts of the screen to leave out, such as a clock or an animation. Each is a rectangle
+  `{ x =, y =, w =, h = }` in the canvas's pixels, or the name of a [UI mark](#ui-marks): every mark of that kind (`k`)
+  or with that text (`s`) on the frame. Masked parts are painted magenta in the screenshot and in the golden it
+  records, and what the golden has painted is left out too, so a masked element may move. A name that matches no mark
+  fails the screenshot. Naming marks needs the config's `marks`.
+- `opts.anti_aliasing`: lets a differing pixel match when each image has the other's colour within one pixel of it,
+  which is how GPUs differ along the anti-aliased edges of shapes and text. A dot that appears on a flat area still
+  fails.
+- `opts.platform`: keeps this golden per system, as the config's `platform_snapshots` does for all of them.
 
 A mismatch fails the test and leaves `-actual.png` and `-diff.png` files in the output folder, the differing pixels in
 magenta. A missing golden also fails; record it with `--update-snapshots`.
+
+```lua
+t:screenshot("playing", { mask = { "clock", { x = 0, y = 0, w = 64, h = 16 } }, anti_aliasing = true })
+```
+
+#### Goldens on more than one system
+
+GPUs blend edges and text a little differently, so goldens recorded on a laptop may fail in CI. In order of preference:
+
+1. Record them where CI runs. CI on Linux usually draws with Mesa's software renderer under Xvfb, which a container
+   reproduces on any machine (below).
+2. Mask what is drawn differently, or turn on `anti_aliasing`, or raise `threshold`.
+3. Keep goldens per system: `platform_snapshots = true` in the config (or `platform = true` on one screenshot) reads
+   and writes them in `__snapshots__/<macos|linux|windows>/<spec>/`, and falls back to the shared
+   `__snapshots__/<spec>/` golden when a system has none of its own.
+4. Use `--save-screenshots` on machines whose pixels you don't want to judge.
+
+To record goldens the way a Linux CI on Ubuntu 24.04 does, build an image once with Docker or Podman:
+
+```dockerfile
+# Dockerfile
+FROM ubuntu:24.04
+RUN apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
+    luajit libluajit-5.1-dev build-essential unzip curl ca-certificates love xvfb xauth
+# Ubuntu's own luarocks is too old (see Install); check the tarball's SHA-256 before trusting it
+RUN curl -fsSL https://luarocks.github.io/luarocks/releases/luarocks-3.13.0.tar.gz | tar -xz \
+ && cd luarocks-3.13.0 && ./configure --with-lua=/usr --lua-version=5.1 && make && make install \
+ && cd .. && rm -rf luarocks-3.13.0 && luarocks install chaperone
+```
+
+and run the specs in it from the game's folder (`--platform linux/amd64` matches an x86-64 CI on an Arm machine):
+
+```sh
+docker build --platform linux/amd64 -t goldens .
+docker run --rm --platform linux/amd64 -v "$PWD:/game" -w /game -e SDL_AUDIODRIVER=dummy goldens \
+  xvfb-run -a -s "-screen 0 1280x1024x24" chaperone run --update-snapshots
+```
+
+In this repository, `tools/linux.sh <command>` does the same with the checkout's own build.
 
 ### Tests and hooks
 
@@ -230,6 +281,10 @@ magenta. A missing golden also fails; record it with `--update-snapshots`.
 | `s:before_each(hook)`, `s:after_each(hook)` | Run around each test, outer groups' first before it and last after it |
 
 After hooks run even when the test failed. A failing `before_all` fails every test in its group.
+
+An error inside the game's `love.draw` or `love.update` fails only its own test. Before the next frame chaperone pops
+the pushes it left, sets the screen back as the target and puts back the graphics state (colour, font, scissor,
+shader, stencil and depth tests, blend mode and the rest) that the last frame to finish ended with.
 
 Keep the tests of a file independent of each other: the runner may split a long file across processes, and each one
 runs `before_all` for its own share.
@@ -265,7 +320,8 @@ return chaperone.config({
 | `clock`                     | The wall clock's start: seconds since the epoch, or a date table read as UTC    |
 | `seed`                      | The random seed `t:reload` uses (default 1)                                     |
 | `identity`                  | `function(base, worker)` returning the save identity, different for each worker |
-| `marks`                     | The game's [UI marks](#ui-marks) module                                         |
+| `marks`                     | The game's [UI marks](#ui-marks) module, for recordings and screenshot masks    |
+| `platform_snapshots`        | Keep goldens per system (`__snapshots__/<platform>/`), falling back to shared   |
 
 `--seed`, `--clock` and `--timeout` override the config.
 
@@ -582,13 +638,10 @@ would make the counts wrong.
 - LÖVE 11.5 on macOS or Linux. Windows is not supported: the runner needs `sh`.
 - The mouse and touch are not simulated, in specs or in replays. Sound and the network are not replaced.
 - The game's own `love.run` is not used in a spec; chaperone's loop calls `love.update` and `love.draw`.
-- The offscreen canvas has no stencil buffer, so `love.graphics.stencil` raises an error when drawing straight to the
-  screen. Drawing into a canvas of your own that has one works.
-- After an error inside `love.draw`, later tests in the same file can fail too. Fix the first failure first.
 - `love.event.quit()` during a spec counts as the window being closed and fails the test. Call `love.quit()` to test
   what the game does when it closes.
-- GPUs draw blended edges and text differently. If goldens recorded on one machine fail on another, record them where
-  CI runs, raise `threshold`, or use `--save-screenshots` on the other machine.
+- GPUs draw blended edges and text differently, which chaperone can't change. If goldens recorded on one machine fail
+  on another, see [goldens on more than one system](#goldens-on-more-than-one-system).
 - A timeline's `stack` is filled only for specs in a folder named `e2e` inside the game.
 - `chaperone replay` and `chaperone agent` find the config by themselves only at `e2e/config.lua` in the game. Pass
   `--config` for another place.

@@ -1,9 +1,11 @@
 -- The virtual world an e2e run puts over LÖVE, for a host (chaperone.host): love.timer, os.time and os.date read the
 -- virtual clocks, the game's key and gamepad callbacks are fed by the virtual keyboard and pad (what a spec presses),
 -- love.keyboard.isDown and love.joystick report them, and love.graphics.setCanvas() with no canvas means the screen
--- canvas, so the game draws offscreen. Real input is dropped. With `--record`, each input the game receives is also an
--- event on the recording's timeline. LÖVE glue, covered by the example game's e2e specs (examples/basic/e2e/).
+-- canvas (with a stencil, like the window's), so the game draws offscreen. Real input is dropped. With `--record`, each
+-- input the game receives is also an event on the recording's timeline. LÖVE glue, covered by the example game's e2e
+-- specs (examples/basic/e2e/).
 local clock = require("chaperone.clock")
+local graphics = require("chaperone.graphics")
 local host = require("chaperone.host")
 local input = require("chaperone.input")
 
@@ -174,16 +176,27 @@ function virtual.install(h: host.Host)
 		return 1
 	end
 
-	local real_set_canvas = h.real_set_canvas
+	-- love.graphics.setCanvas() means the screen canvas, with its stencil and depth; a canvas of the game's own, in
+	-- any of setCanvas's forms, passes straight through. getCanvas answers nil for the screen, as LÖVE does.
+	local real_set_canvas, real_get_canvas = h.real_set_canvas, h.real_get_canvas
 	local gfx = love.graphics as {string: any}
 	gfx.setCanvas = function(...: any)
 		if h.direct then
 			real_set_canvas(...)
-		elseif select("#", ...) == 0 or (select(1, ...)) == nil then
-			real_set_canvas(h.screen)
+		elseif graphics.means_screen(h.screen, ...) then
+			real_set_canvas(h.screen_target)
 		else
 			real_set_canvas(...)
 		end
+	end
+	gfx.getCanvas = function(...: any): any...
+		if h.direct then
+			return real_get_canvas()
+		end
+		if graphics.is_screen(h.screen, real_get_canvas()) then
+			return nil
+		end
+		return (real_get_canvas as function(...: any): any...)(...)
 	end
 end
 

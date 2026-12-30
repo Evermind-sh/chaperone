@@ -232,8 +232,7 @@ function driver.install(o: args.Options, exposed: function(name: string): any)
 			-- (e2e.window, from love.conf): minimising it here would show it black first, and could take focus.
 			love.window.setVSync(0)
 		end
-		h.screen = love.graphics.newCanvas(love.graphics.getDimensions())
-		h.screen:setFilter("nearest", "nearest")
+		host.make_screen(h)
 		if o.record then
 			start_recorder(h)
 		end

@@ -72,9 +72,13 @@ local record config
 		clock: number | os.DateTable
 		-- @optional
 		seed: integer
-		-- The game's UI marks, written into each recorded frame's timeline.
+		-- The game's UI marks, written into each recorded frame's timeline and named by screenshot masks.
 		-- @optional
 		marks: Marks
+		-- Keep goldens per system, in `<snapshots>/<platform>/<spec>/` (macos, linux, windows), for a game that
+		-- draws differently on each; a missing one falls back to the shared golden.
+		-- @optional
+		platform_snapshots: boolean
 	end
 end
 
