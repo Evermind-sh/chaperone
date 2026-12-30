@@ -19,6 +19,7 @@ rock() {
 rock tl 0.24.8
 rock busted 2.3.0
 rock luacov 0.17.0
+# rock lua-acp-client <version>   once it is published (https://github.com/Evermind-sh/chaperone/issues/3)
 rock cluacov 1.0.0 || echo "setup: cluacov did not build; coverage uses LuaCov's slower Lua hook" >&2
 command -v love > /dev/null || echo "setup: love (LÖVE 11.5) is not on the PATH; e2e specs need it" >&2
 echo "setup: done"
