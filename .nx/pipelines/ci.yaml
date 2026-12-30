@@ -36,9 +36,11 @@ jobs:
     steps:
       - name: Install LuaJIT, LÖVE and Xvfb
         # The image leaves man pages out (dpkg path-exclude), and the love package's setup script fails when its own
-        # man page is missing, so let that one in. The file name sorts after the image's exclude rule, which it overrides.
+        # man page is missing, so let that one in (and make its folder,
+        # which the image doesn't have). The rule's file name sorts after the image's exclude rule, which it overrides.
         run: |
           echo 'path-include=/usr/share/man/man6/love*' | sudo tee /etc/dpkg/dpkg.cfg.d/zz-love-man > /dev/null
+          sudo mkdir -p /usr/share/man/man6
           sudo apt-get update -q
           sudo apt-get install -y -q --no-install-recommends \
             luajit libluajit-5.1-dev build-essential unzip curl ca-certificates love xvfb xauth
