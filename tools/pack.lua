@@ -107,6 +107,8 @@ add(('\tissues_url = "https://github.com/%s/issues",'):format(OWNER_REPO))
 add('\tlicense = "MIT",')
 add('\tlabels = { "love2d", "love", "testing", "e2e", "teal" },')
 add("}")
+-- Agent mode will depend on lua-acp-client once it is on luarocks.org: add "lua-acp-client >= <version>" here and to
+-- tools/setup.sh (https://github.com/Evermind-sh/chaperone/issues/3).
 add('dependencies = { "lua >= 5.1" }')
 add("build = {")
 add('\ttype = "builtin",')
