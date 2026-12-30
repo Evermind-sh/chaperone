@@ -102,6 +102,27 @@ describe("e2e recorder", function()
 		)
 	end)
 
+	it("reads the run's own specs folder, inside the game or outside it", function()
+		local levels: {debug.GetInfoTable} = {
+			{ source = "@tests/helpers.lua", currentline = 7 },
+			{ source = "@/work/specs/tests/menu_e2e.lua", currentline = 30 },
+			{ source = "@e2e/other.lua", currentline = 4 },
+			{ source = "=[C]", currentline = -1 },
+		}
+		local roots = recorder.roots("tests.menu_e2e", "/work/specs/tests/menu_e2e.lua")
+		assert.are.same({ ["tests/"] = "tests/", ["/work/specs/tests/"] = "tests/" }, roots)
+		local stack = recorder.stack(function(level: integer): debug.GetInfoTable
+			return levels[level]
+		end, 1, roots)
+		assert.are.same({ { file = "tests/menu_e2e.lua", line = 30 }, { file = "tests/helpers.lua", line = 7 } }, stack)
+		assert.are.same({ ["e2e/"] = "e2e/" }, recorder.roots("e2e.boot_e2e"))
+		assert.are.same(
+			{ ["e2e/"] = "e2e/", ["./g/e2e/"] = "e2e/" },
+			recorder.roots("e2e.boot_e2e", "./g/e2e/boot_e2e.lua")
+		)
+		assert.are.same({ ["e2e/"] = "e2e/" }, recorder.roots("boot_e2e", "/elsewhere/boot_e2e.lua"))
+	end)
+
 	it("writes a video, a timeline and the index for each test", function()
 		local io_, files, commands, dirs = fake_io()
 		local r = new(io_)

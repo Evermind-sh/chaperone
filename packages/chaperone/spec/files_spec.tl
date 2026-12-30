@@ -1,5 +1,6 @@
 local assert = require("luassert")
 local files = require("chaperone.files")
+local shell = require("chaperone.shell")
 
 describe("e2e files", function()
 	local dir: string
@@ -37,5 +38,21 @@ describe("e2e files", function()
 		files.mkdir(dir .. "/it's")
 		files.write(dir .. "/it's/x", "quoted")
 		assert.are.equal("quoted", files.read(dir .. "/it's/x"))
+	end)
+
+	it("makes folders with cmd's mkdir on Windows", function()
+		local os_ = os as {string: any}
+		local execute = os_.execute
+		local ran: string
+		os_.execute = function(command: string): boolean
+			ran = command
+			return true
+		end
+		local was = shell.windows
+		shell.windows = true
+		files.mkdir("C:/out/my perf")
+		shell.windows = was
+		os_.execute = execute
+		assert.are.equal('if not exist "C:\\out\\my perf" mkdir "C:\\out\\my perf"', ran)
 	end)
 end)

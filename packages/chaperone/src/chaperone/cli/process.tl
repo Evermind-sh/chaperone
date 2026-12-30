@@ -1,6 +1,6 @@
--- One spec file's LÖVE process for the chaperone runner, through `sh`, so the rock needs no C module: started in the
--- background with its output in a log file, its pid and exit code written to files beside it, watched for progress
--- and killed when it hangs.
+-- One spec file's LÖVE process for the chaperone runner, watched for progress and killed when it hangs. On macOS and
+-- Linux it goes through `sh`, so the rock needs no C module: started in the background with its output in a log file,
+-- its pid and exit code written to files beside it. On Windows chaperone.cli.windows starts it (Proc is the same).
 --
 -- A process is killed when it stops advancing, not when it is slow: with CHAPERONE_HEARTBEAT=1 the driver writes a
 -- heartbeat to stderr every 120 frames, so a log that stops growing for `stall` seconds belongs to a spec that steps
@@ -11,21 +11,23 @@ local shell = require("chaperone.shell")
 local record process
 	HEARTBEAT: string
 
+	-- A started process, on any system: where its output goes, how it has gone so far, and how to ask whether it
+	-- finished (its exit code, or nil) and to kill it.
 	record Proc
-		pid_file: string
-		status_file: string
 		log: string
 		started: number
 		progress: number
 		size: integer
 		killed: string
+		finished: function(): integer
+		kill: function()
 	end
 end
 
 -- The heartbeat the driver writes (chaperone.host), removed from the output a person reads.
 process.HEARTBEAT = "\0e2e-alive\n"
 
--- `env` and `argv` as one shell command: `env VAR='value' … 'arg' 'arg' …`, every word quoted, variables in sorted
+-- `env` and `argv` as one `sh` command: `env VAR='value' … 'arg' 'arg' …`, every word quoted, variables in sorted
 -- order. Through `env` so the command can follow `exec`, which takes no assignments.
 function process.command(env: {string: string}, argv: {string}): string
 	local words: {string} = { "env" }
@@ -36,10 +38,10 @@ function process.command(env: {string: string}, argv: {string}): string
 	table.sort(names)
 	for _, k in ipairs(names) do
 		assert(k:match("^[%a_][%w_]*$"), "not an environment variable name: " .. k)
-		words[#words + 1] = k .. "=" .. shell.quote(env[k])
+		words[#words + 1] = k .. "=" .. shell.quote_sh(env[k])
 	end
 	for _, a in ipairs(argv) do
-		words[#words + 1] = shell.quote(a)
+		words[#words + 1] = shell.quote_sh(a)
 	end
 	return table.concat(words, " ")
 end
@@ -64,35 +66,48 @@ local function read(path: string): string
 	return text
 end
 
--- Starts `command` (process.command) in the background, its output into `<base>.log`; `now` is the time it starts.
+-- Starts `command` (process.command) in the background through `sh`, its output into `<base>.log`, its pid and exit
+-- code into files beside it; `now` is the time it starts.
 function process.start(base: string, command: string, now: number): process.Proc
-	local p: process.Proc = {
-		pid_file = base .. ".pid",
-		status_file = base .. ".status",
-		log = base .. ".log",
-		started = now,
-		progress = now,
-		size = 0,
-	}
-	os.remove(p.status_file)
+	local pid_file, status_file = base .. ".pid", base .. ".status"
+	os.remove(status_file)
+	local log = base .. ".log"
 	-- `exec` keeps the child's pid the one written, so a kill reaches LÖVE itself rather than a shell around it
 	local script = ("(exec %s) > %s 2>&1 < /dev/null & echo $! > %s; wait $!; echo $? > %s"):format(
 		command,
-		shell.quote(p.log),
-		shell.quote(p.pid_file),
-		shell.quote(p.status_file)
+		shell.quote_sh(log),
+		shell.quote_sh(pid_file),
+		shell.quote_sh(status_file)
 	)
 	-- the outer shell's own stderr (its "Killed" notice when a stalled process is killed) is not the spec's output
-	os.execute("sh -c " .. shell.quote(script) .. " 2>/dev/null &")
-	return p
+	os.execute("sh -c " .. shell.quote_sh(script) .. " 2>/dev/null &")
+	return {
+		log = log,
+		started = now,
+		progress = now,
+		size = 0,
+		finished = function(): integer
+			local status = read(status_file)
+			if status and status:match("%d+") then
+				return math.floor(tonumber(status:match("%d+")) as number)
+			end
+			return nil
+		end,
+		kill = function()
+			local pid = read(pid_file)
+			if pid and pid:match("^%s*%d+%s*$") then
+				os.execute("kill -9 " .. pid:match("%d+") .. " 2>/dev/null")
+			end
+		end,
+	}
 end
 
 -- The exit code once `p` has finished, else nil. Kills it first when it went `stall` seconds without output or ran
 -- `wall` seconds in all, noting why in `p.killed`.
 function process.poll(p: process.Proc, now: number, stall: number, wall: number): integer
-	local status = read(p.status_file)
-	if status and status:match("%d+") then
-		return math.floor(tonumber(status:match("%d+")) as number)
+	local code = p.finished()
+	if code then
+		return code
 	end
 	local size = size_of(p.log)
 	if size ~= p.size then
@@ -108,10 +123,7 @@ function process.poll(p: process.Proc, now: number, stall: number, wall: number)
 			p.killed = ("killed after %d s (limit %d s)"):format(math.floor(now - p.started), math.floor(wall))
 		end
 		if p.killed then
-			local pid = read(p.pid_file)
-			if pid and pid:match("^%s*%d+%s*$") then
-				os.execute("kill -9 " .. pid:match("%d+") .. " 2>/dev/null")
-			end
+			p.kill()
 		end
 	end
 	return nil

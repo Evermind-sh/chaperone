@@ -233,6 +233,13 @@ describe("the chaperone runner", function()
 				.. dir
 				.. "/game/?/init.lua;;  1",
 		}, calls("env"))
+		-- the config comes from the specs folder, wherever it is, as for a run
+		os.execute(("mkdir -p '%s/game/tests'"):format(dir))
+		write(dir .. "/game/tests/config.lua", "")
+		write(dir .. "/run.json", "{}")
+		os.execute(("rm -f '%s'/bin/args.*"):format(dir))
+		assert.are.equal(0, run("agent", "--game", "game", "--specs", "game/tests", "run.json"))
+		assert.matches("%-%-e2e tests%.agent .* %-%-config tests%.config", calls()[1])
 		assert.are.equal(2, run("agent", "--game", "game", "missing.json"))
 		assert.matches("no file at", printed[1])
 		assert.are.equal(2, run("agent", "--game", "nowhere", "play.replay"))
@@ -242,12 +249,8 @@ describe("the chaperone runner", function()
 		write(dir .. "/main.lua", "")
 		os.execute(("mkdir -p '%s/e2e'"):format(dir))
 		write(dir .. "/e2e/a_e2e.lua", "")
-		local capture = sys.capture
-		sys.capture = function(command: string): string
-			if command:find("proc_translated", 1, true) then
-				return "1\n"
-			end
-			return capture(command)
+		sys.translated = function(): boolean
+			return true
 		end
 		-- arch can't start the fake love, so the run crashes, which is enough to see what it started
 		assert.are.equal(1, cli.main({ "run", "--game", ".", "--love", "/no/love" }, sys))
@@ -270,8 +273,50 @@ describe("the chaperone runner", function()
 		local real = cli.system()
 		assert.is_true(real.now() > 0)
 		real.sleep(0)
-		assert.is_true(real.execute("true"))
-		assert.is_false(real.execute("false"))
-		assert.are.equal("hi\n", real.capture("echo hi"))
+		assert.is_false(real.windows)
+		assert.is_true(real.is_absolute("/x"))
+		assert.is_false(real.is_absolute("x"))
+		assert.is_string(real.cwd())
+		assert.are.equal("boolean", type(real.translated()))
+		assert.are.equal("love", real.find_love("love"))
+		local cores, avg = real.machine()
+		assert.is_true(cores >= 1)
+		assert.is_true(avg >= 0)
+		real.mkdir(dir .. "/x/y")
+		write(dir .. "/x/y/f", "")
+		write(dir .. "/x/keep", "")
+		real.empty(dir .. "/x", "keep")
+		assert.are.same({ "keep" }, real.list(dir .. "/x"))
+		real.empty(dir .. "/x")
+		assert.are.same({}, real.list(dir .. "/x"))
+		real.remove(dir .. "/x")
+		assert.is_false(real.exists(dir .. "/x"))
+		assert.are.equal(3, real.run({ A = "1" }, { "sh", "-c", 'test "$A" = 1 && exit 3' }))
+	end)
+
+	it("runs on Windows through kernel32", function()
+		local fake = {
+			api = function(): any
+				return {
+					cwd = function(): string
+						return "C:\\work"
+					end,
+					attributes = function(): any
+						return nil
+					end,
+				}
+			end,
+		}
+		package.loaded["chaperone.cli.kernel32"] = fake
+		local win = cli.system(true)
+		package.loaded["chaperone.cli.kernel32"] = nil
+		assert.is_true(win.windows)
+		assert.are.equal("C:/work", win.cwd())
+		local said: {string} = {}
+		win.print = function(text: string)
+			said[#said + 1] = text
+		end
+		assert.are.equal(2, cli.main({ "replay", "--game", "sub\\game", "x.replay" }, win))
+		assert.matches("C:/work/sub/game has no main.lua", said[1])
 	end)
 end)

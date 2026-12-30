@@ -62,8 +62,9 @@ local record host
 		-- partway, leaving the state wherever it stopped (chaperone.graphics).
 		kept: graphics.State
 		dirty: boolean
-		-- Set in love.run when the run records.
+		-- Set in love.run when the run records, with where its timeline's `stack` reads spec files from.
 		rec: recorder.Recorder
+		stack_roots: {string: string}
 		-- A replayed frame's dt, else the run's.
 		frame_dt: number
 		-- The last frame's update alone, in real milliseconds, so an agent run can split a slow frame into update and
@@ -161,7 +162,7 @@ function host.record_frame(h: host.Host)
 	if ui and #ui > 0 then
 		h.rec:event("ui", { rects = ui })
 	end
-	h.rec:frame(img:getString(), h.clock.mono, h.clock.wall, recorder.stack(debug.getinfo, 3))
+	h.rec:frame(img:getString(), h.clock.mono, h.clock.wall, recorder.stack(debug.getinfo, 3, h.stack_roots))
 	img:release()
 end
 

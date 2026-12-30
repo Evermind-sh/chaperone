@@ -87,6 +87,9 @@ local function start_recorder(h: host.Host)
 		},
 	})
 	h.rec = rec
+	-- the spec's folder, inside the game or, outside it, where Lua's loader finds it
+	local searchpath = (package as {string: any}).searchpath as function(string, string): string
+	h.stack_roots = recorder.roots(o.spec, searchpath and searchpath(o.spec, package.path))
 	-- every UI element's rectangle, written into each frame's timeline (config.marks)
 	local marks = h.cfg.marks
 	if marks then

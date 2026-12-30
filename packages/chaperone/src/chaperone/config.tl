@@ -105,7 +105,8 @@ end
 -- `out` as an absolute path, `cwd` the folder a relative one is under. A run started by hand with `--out dist/e2e/x`
 -- would otherwise hash the same in every checkout, and two checkouts' runs would share one save folder.
 function config.absolute(out: string, cwd: string): string
-	if out:sub(1, 1) == "/" then
+	-- "/x", or on Windows "C:/x" or "C:\\x"
+	if out:sub(1, 1) == "/" or out:match("^%a:[/\\]") then
 		return out
 	end
 	return (cwd:gsub("/+$", "")) .. "/" .. out:gsub("^%./", "")

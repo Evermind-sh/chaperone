@@ -82,11 +82,13 @@ luarocks install chaperone
 
 You need:
 
-- macOS or Linux.
+- macOS, Linux or Windows.
 - LÖVE 11.5. The runner starts `love` from your `PATH`; name another executable with `--love` or `CHAPERONE_LOVE` (on
-  macOS, `/Applications/love.app/Contents/MacOS/love`).
+  macOS, `/Applications/love.app/Contents/MacOS/love`). On Windows it looks for `lovec.exe` (the console build, whose
+  output it can read) or `love.exe` on `PATH`, then in `Program Files\LOVE`.
 - LuaJIT, which LÖVE runs on. Install the rock for it (Lua 5.1): `luarocks --lua-version 5.1 install chaperone` if your
-  LuaRocks defaults to another version.
+  LuaRocks defaults to another version. On Windows the runner must run on LuaJIT: it starts and stops processes
+  through LuaJIT's FFI rather than a shell.
 - ffmpeg on your `PATH`, only for `--record`.
 
 ## Set up a game
@@ -570,13 +572,13 @@ A timeline line looks like this:
 { "f": 12, "t": 0.2, "mono": 1.45, "wall": 1773478801.45, "stack": [{ "file": "e2e/player_e2e.lua", "line": 11 }] }
 ```
 
-| Field          | Meaning                                                                                   |
-| -------------- | ----------------------------------------------------------------------------------------- |
-| `f`, `t`       | The frame's number from 0, and its time in the video in seconds                           |
-| `mono`, `wall` | The game's clocks                                                                         |
-| `stack`        | The spec lines running, outermost first; written only when it changed since the last line |
-| `events`       | What happened since the last frame, each with a `kind`                                    |
-| `end`          | True on the last line, which also has the test's `status` and `error`                     |
+| Field          | Meaning                                                                                                                   |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `f`, `t`       | The frame's number from 0, and its time in the video in seconds                                                           |
+| `mono`, `wall` | The game's clocks                                                                                                         |
+| `stack`        | The spec lines running, outermost first, from files in the specs folder; written only when it changed since the last line |
+| `events`       | What happened since the last frame, each with a `kind`                                                                    |
+| `end`          | True on the last line, which also has the test's `status` and `error`                                                     |
 
 Event kinds are `key`, `key_up`, `text`, `button`, `button_up`, `axis`, `mouse_move`, `mouse_down`, `mouse_up`,
 `wheel`, `touch_down`, `touch_move`, `touch_up`, `sound`, `quit`, `clock`, `reload`, `screenshot`, `ui` and `mark`. `t:mark(name)` adds a `mark` event of your own, for example to cut a video on; it does nothing when not
@@ -780,14 +782,13 @@ would make the counts wrong.
 
 ## Limits
 
-- LÖVE 11.5 on macOS or Linux. Windows is not supported: the runner needs `sh`.
 - Code in a `love.thread` or a C library has its own network modules, which chaperone can't replace. Have it ask
   [`chaperone.request`](#sound-and-the-network) first, or expose a seam a spec can stub.
 - GPUs draw blended edges and text differently, which chaperone can't change. If goldens recorded on one machine fail
   on another, see [goldens on more than one system](#goldens-on-more-than-one-system).
-- A timeline's `stack` is filled only for specs in a folder named `e2e` inside the game.
-- `chaperone replay` and `chaperone agent` find the config by themselves only at `e2e/config.lua` in the game. Pass
-  `--config` for another place.
+- This project's CI runs on Linux only. The Windows runner is tested against a stand-in for kernel32, not on
+  Windows itself; if it fails there, run specs under WSL, where the Linux runner works as it does anywhere, and
+  please report it.
 
 ## Contributing
 
