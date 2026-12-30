@@ -101,7 +101,9 @@ chaperone run
 ```
 
 Commit the goldens (`e2e/__snapshots__/`) and ignore `.chaperone/`, where the output goes.
-[examples/basic](examples/basic) is a complete game with specs.
+[examples/basic](examples/basic) is a complete game with specs. [examples/nectar-drift](examples/nectar-drift) is a
+bigger one made up to exercise all of chaperone: menus, a save file, a seed, the clock, gamepad and mouse controls,
+sound, a stencil, an online feature and a main loop of its own.
 
 If you write specs in Teal, compile them to Lua first; the runner only looks for `.lua` files.
 

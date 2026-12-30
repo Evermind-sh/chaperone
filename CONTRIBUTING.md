@@ -46,7 +46,8 @@ packages/chaperone/
   spec/                 unit specs (busted), run without LÖVE
   bin/chaperone.lua     the command's entry point
   coverage.lua          the files the coverage gate leaves out, each with its reason
-examples/basic/         a small game with specs in e2e/ and goldens in e2e/__snapshots__/
+examples/basic/         a small game with specs in e2e/ and goldens in e2e/__snapshots__/: the README's example
+examples/nectar-drift/  a made-up game that uses every part of chaperone, with specs for each
 types/                  Teal declarations for LÖVE and busted (types/README.md)
 tools/                  the build, test and setup scripts
 ```
@@ -59,7 +60,8 @@ tools/                  the build, test and setup scripts
 | `pnpm nx test chaperone`           | Runs the unit specs; fails below 100% line coverage                        |
 | `pnpm nx e2e example-basic`        | Runs the example game's specs in LÖVE through the runner                   |
 | `pnpm nx e2e-update example-basic` | Runs them and rewrites the goldens                                         |
-| `pnpm nx smoke chaperone`          | Packs the rock, installs it in a scratch tree and runs the example with it |
+| `pnpm nx e2e example-nectar-drift` | Runs the smoke-test game's specs (`e2e-update` rewrites its goldens too)   |
+| `pnpm nx smoke chaperone`          | Packs the rock, installs it in a scratch tree and runs both examples on it |
 | `pnpm format`                      | Formats the repo with Prettier, `.tl` files included                       |
 | `pnpm format:check`                | Checks the formatting without changing anything                            |
 
@@ -74,7 +76,7 @@ On Linux without a display, put `xvfb-run -a` before the commands that start LÖ
   unit specs can run them. The modules that do touch it stay thin.
 - **100% line coverage.** Every module is covered by the unit specs in `packages/chaperone/spec/`. Only LÖVE glue may be
   left out: list it in `packages/chaperone/coverage.lua` with the reason, and cover it with a spec in
-  `examples/basic/e2e/`.
+  `examples/basic/e2e/` or `examples/nectar-drift/e2e/`.
 - **The README is part of the change.** Update it when an option, a method, a file format or a limit changes.
 
 Goldens are compared with a small tolerance for GPU differences. Look at each changed image before committing it, and

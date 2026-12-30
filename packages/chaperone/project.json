@@ -25,7 +25,7 @@
       "command": "tools/smoke.sh",
       "dependsOn": ["pack"],
       "cache": true,
-      "inputs": ["default", "{workspaceRoot}/examples/basic/**/*"]
+      "inputs": ["default", "{workspaceRoot}/examples/basic/**/*", "{workspaceRoot}/examples/nectar-drift/**/*"]
     }
   }
 }

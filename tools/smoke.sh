@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Installs the packed rock (tools/pack.lua) into a scratch LuaRocks tree the way a user would, then runs the example
-# game's specs with the installed `chaperone` command and the installed modules only: proves the rock is complete.
+# games' specs with the installed `chaperone` command and the installed modules only: proves the rock is complete.
 #
 #   tools/smoke.sh [<rockspec>]     default: the one in dist/rock (the `pack` target's)
 #
@@ -24,15 +24,16 @@ luarocks --tree "$scratch/tree" --lua-version 5.1 --lua-dir "$luajit_dir" instal
   cat "$scratch/install.log" >&2
   exit 1
 }
-# the example, copied away from this checkout so nothing here can stand in for the installed rock
-cp -R examples/basic "$scratch/game"
-rm -rf "$scratch/game/node_modules" "$scratch/game/project.json" "$scratch/game/package.json"
 "$scratch/tree/bin/chaperone" version
 test -f "$scratch/tree/share/lua/5.1/chaperone/init.tl" || {
   echo "smoke: the rock installed no Teal sources" >&2
   exit 1
 }
-cd "$scratch"
-LUA_PATH= "$scratch/tree/bin/chaperone" run --game game --out "$scratch/out"
-grep -q '"ok":true' "$scratch/out/report.json"
-echo "smoke: the installed rock ran the example's specs"
+# each example, copied away from this checkout so nothing here can stand in for the installed rock
+for example in basic nectar-drift; do
+  cp -R "examples/$example" "$scratch/$example"
+  rm -rf "$scratch/$example/node_modules" "$scratch/$example/project.json" "$scratch/$example/package.json"
+  (cd "$scratch" && LUA_PATH= "$scratch/tree/bin/chaperone" run --game "$example" --out "$scratch/out-$example")
+  grep -q '"ok":true' "$scratch/out-$example/report.json"
+done
+echo "smoke: the installed rock ran the examples' specs"
