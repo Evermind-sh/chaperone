@@ -32,13 +32,15 @@ end
 -- The `t` for the run `h`, and the hook that cleans up the fixtures a test built.
 function tester.new(h: host.Host): context.T, function(t: context.T)
 	local o, cfg = h.o, h.cfg
-	local keyboard, pad = h.keyboard, h.pad
+	local keyboard, pad, mouse, touch = h.keyboard, h.pad, h.mouse, h.touch
 	local load_args: {string} = {}
 
 	local t: context.T = {
 		clock = h.clock,
 		keyboard = keyboard,
 		gamepad = pad,
+		mouse = mouse,
+		touch = touch,
 		worker = o.worker,
 		dt = h.dt,
 		store = {},
@@ -106,6 +108,8 @@ function tester.new(h: host.Host): context.T, function(t: context.T)
 		end
 		keyboard:release_all()
 		pad:release_all()
+		touch:release_all()
+		mouse:release_all()
 		local seed = value or h.seed_value
 		love.math.setRandomSeed(seed)
 		math.randomseed(seed)
@@ -128,6 +132,39 @@ function tester.new(h: host.Host): context.T, function(t: context.T)
 		if love.focus then
 			love.focus(focused)
 		end
+	end
+	function t:click(x: number, y: number, button?: integer)
+		mouse:click(x, y, button)
+	end
+	function t:click_mark(name: string, button?: integer)
+		for _, m in ipairs(shots.frame_marks(h, ("click_mark(%q)"):format(name))) do
+			if m.k == name or m.s == name then
+				mouse:click(m.x + m.w / 2, m.y + m.h / 2, button)
+				return
+			end
+		end
+		expect.fail(("click_mark: the frame drew no UI mark %q"):format(name))
+	end
+	function t:mouse_move(x: number, y: number)
+		mouse:move(x, y)
+	end
+	function t:drag(x1: number, y1: number, x2: number, y2: number, seconds?: number, button?: integer)
+		mouse:drag(x1, y1, x2, y2, seconds, button)
+	end
+	function t:wheel(dx: number, dy: number)
+		mouse:wheel(dx, dy)
+	end
+	function t:tap(x: number, y: number)
+		touch:tap(x, y)
+	end
+	function t:touch_down(id: any, x: number, y: number, pressure?: number)
+		touch:down(id, x, y, pressure)
+	end
+	function t:touch_move(id: any, x: number, y: number, pressure?: number)
+		touch:move(id, x, y, pressure)
+	end
+	function t:touch_up(id: any)
+		touch:up(id)
 	end
 	function t:reset()
 		tester.clear("")

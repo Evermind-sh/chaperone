@@ -3,6 +3,7 @@
 local clock = require("chaperone.clock")
 local expect = require("chaperone.expect")
 local input = require("chaperone.input")
+local pointer = require("chaperone.pointer")
 local type measure = require("chaperone.measure")
 local type operations = require("chaperone.operations")
 local snapshot = require("chaperone.snapshot")
@@ -33,6 +34,10 @@ local record context
 		clock: clock.Clock
 		keyboard: input.Keyboard
 		gamepad: input.Gamepad
+		-- The virtual mouse and touchscreen, for what the shortcuts below don't cover (relative motion, holding a
+		-- button, several fingers).
+		mouse: pointer.Mouse
+		touch: pointer.Touchscreen
 		-- The test running now (nil in before_all and after_all).
 		info: Info
 		-- This process's worker number; its save folder (and so its database) is its own.
@@ -71,6 +76,23 @@ local record context
 		step: function(self: T, dt: number, wall?: number)
 		-- Tells the game the window gained or lost focus (love.focus).
 		focus: function(self: T, focused: boolean)
+
+		-- Moves the mouse to x, y and clicks `button` (default 1, the left), held for one frame.
+		click: function(self: T, x: number, y: number, button?: integer)
+		-- Clicks the middle of the first UI mark (config.marks) of kind or text `name` on the current frame.
+		click_mark: function(self: T, name: string, button?: integer)
+		-- Moves the mouse to x, y (love.mousemoved), stepping no frame.
+		mouse_move: function(self: T, x: number, y: number)
+		-- Presses `button` at x1, y1, moves to x2, y2 over `seconds` of game time (default 0.25) and lets go.
+		drag: function(self: T, x1: number, y1: number, x2: number, y2: number, seconds?: number, button?: integer)
+		-- Turns the mouse wheel (love.wheelmoved): `dy` up when positive, `dx` right.
+		wheel: function(self: T, dx: number, dy: number)
+		-- A finger down at x, y for one frame, then up.
+		tap: function(self: T, x: number, y: number)
+		-- A finger `id` (any value) down, moved and lifted, for multi-touch; `pressure` defaults to 1.
+		touch_down: function(self: T, id: any, x: number, y: number, pressure?: number)
+		touch_move: function(self: T, id: any, x: number, y: number, pressure?: number)
+		touch_up: function(self: T, id: any)
 		-- Writes a file into the save folder (seed data before a reload).
 		write_save: function(self: T, path: string, contents: string)
 		-- A file from the save folder, or nil.

@@ -44,24 +44,30 @@ local function paint(img: ImageData, rects: {snapshot.Rect})
 	end
 end
 
--- The rectangles `mask` covers on the current frame. Names of UI marks need the frame's marks, so the frame is drawn
--- again with marks on (drawing changes no game state) and they are taken.
+-- The UI marks the current frame draws (config.marks), for `what` (to name in the error when the config has none):
+-- the frame is drawn again with marks on, which changes no game state, and its marks are taken.
+function shots.frame_marks(h: host.Host, what: string): {snapshot.Mark}
+	local m = h.cfg.marks
+	if not m then
+		expect.fail(what .. " needs UI marks, and the config names no marks module")
+	end
+	local on, transform = m.on, m.transform
+	m.on, m.transform = true, love.graphics.transformPoint
+	m.take()
+	host.render(h)
+	local marks = m.take() as {snapshot.Mark}
+	m.on, m.transform = on, transform
+	return marks
+end
+
+-- The rectangles `mask` covers on the current frame.
 local function mask_rects(h: host.Host, name: string, mask: {snapshot.Rect | string}): {snapshot.Rect}
 	if not mask then
 		return {}
 	end
 	local marks: {snapshot.Mark}
 	if snapshot.needs_marks(mask) then
-		local m = h.cfg.marks
-		if not m then
-			expect.fail(("screenshot %q masks UI marks, and the config names no marks module"):format(name))
-		end
-		local on, transform = m.on, m.transform
-		m.on, m.transform = true, love.graphics.transformPoint
-		m.take()
-		host.render(h)
-		marks = m.take() as {snapshot.Mark}
-		m.on, m.transform = on, transform
+		marks = shots.frame_marks(h, ("screenshot %q masks UI marks, which"):format(name))
 	end
 	local rects, missing = snapshot.mask_rects(mask, marks)
 	if #missing > 0 then

@@ -12,6 +12,7 @@ local config = require("chaperone.config")
 local graphics = require("chaperone.graphics")
 local input = require("chaperone.input")
 local measure = require("chaperone.measure")
+local pointer = require("chaperone.pointer")
 local recorder = require("chaperone.recorder")
 
 local record host
@@ -35,6 +36,9 @@ local record host
 		keyboard: input.Keyboard
 		pad: input.Gamepad
 		joystick: love.joystick.Joystick
+		-- The virtual mouse and touchscreen (chaperone.pointer).
+		mouse: pointer.Mouse
+		touch: pointer.Touchscreen
 		-- The screen canvas the game draws into and, when recording, the canvas its frames are scaled onto. Both are
 		-- made in love.run, once the window exists.
 		screen: love.graphics.Canvas

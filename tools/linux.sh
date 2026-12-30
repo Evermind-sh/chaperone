@@ -25,7 +25,8 @@ image=chaperone-linux:ubuntu24.04
 # the image: CI's packages and LuaRocks, built once and reused (rebuilt when this file or the LuaRocks script changes)
 "$engine" build -q --platform linux/amd64 -t "$image" -f - tools > /dev/null <<'DOCKERFILE'
 FROM docker.io/library/ubuntu:24.04
-RUN apt-get update -q \
+# the image leaves out man pages, and the love package's install script links its own
+RUN rm -f /etc/dpkg/dpkg.cfg.d/excludes && apt-get update -q \
  && DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
     luajit libluajit-5.1-dev build-essential unzip curl ca-certificates love xvfb xauth \
  && rm -rf /var/lib/apt/lists/*
@@ -34,7 +35,7 @@ RUN /tmp/install-luarocks.sh && rm /tmp/install-luarocks.sh
 DOCKERFILE
 tty=()
 if [ -t 0 ] && [ -t 1 ]; then tty=(-it); fi
-exec "$engine" run --rm --platform linux/amd64 "${tty[@]}" \
+exec "$engine" run --rm --platform linux/amd64 ${tty[@]+"${tty[@]}"} \
   -v "$PWD:/work" \
   -v chaperone-linux-lua:/work/lua_modules \
   -v chaperone-linux-dist:/work/dist \

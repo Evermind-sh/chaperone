@@ -28,7 +28,7 @@ local record replay
 	end
 
 	-- One line after the header. `kind` is the line's first word: key, key_up, text, button, button_up, axis, focus,
-	-- wall or frame.
+	-- wall, frame, and since version 2 mouse_move, mouse_down, mouse_up, wheel, touch_down, touch_move or touch_up.
 	record Step
 		kind: string
 		-- The key, button or axis; the text typed.
@@ -37,6 +37,16 @@ local record replay
 		value: number
 		-- A key's auto-repeat; focus gained.
 		flag: boolean
+		-- A pointer's position, motion and pressure; a wheel's turn is dx, dy.
+		x: number
+		y: number
+		dx: number
+		dy: number
+		pressure: number
+		-- A mouse button and its click count; a finger's number in the recording.
+		button: integer
+		presses: integer
+		id: integer
 	end
 
 	record Recording
@@ -54,6 +64,14 @@ local record replay
 		button_up: function(self: Writer, button: string)
 		axis: function(self: Writer, axis: string, value: number)
 		focus: function(self: Writer, focused: boolean)
+		mouse_move: function(self: Writer, x: number, y: number, dx: number, dy: number)
+		mouse_down: function(self: Writer, button: integer, x: number, y: number, presses: integer)
+		mouse_up: function(self: Writer, button: integer, x: number, y: number, presses: integer)
+		wheel: function(self: Writer, dx: number, dy: number)
+		-- A finger by its number in the recording, from 1.
+		touch_down: function(self: Writer, id: integer, x: number, y: number, pressure: number)
+		touch_move: function(self: Writer, id: integer, x: number, y: number, pressure: number)
+		touch_up: function(self: Writer, id: integer, x: number, y: number, pressure: number)
 		-- One love.update of `dt` seconds with os.time() at `wall`.
 		frame: function(self: Writer, dt: number, wall: number)
 	end
@@ -67,6 +85,14 @@ local record replay
 		button_up: function(self: Target, button: string)
 		axis: function(self: Target, axis: string, value: number)
 		focus: function(self: Target, focused: boolean)
+		mouse_move: function(self: Target, x: number, y: number, dx: number, dy: number)
+		mouse_down: function(self: Target, button: integer, x: number, y: number, presses: integer)
+		mouse_up: function(self: Target, button: integer, x: number, y: number, presses: integer)
+		wheel: function(self: Target, dx: number, dy: number)
+		-- A finger by its number in the recording, from 1.
+		touch_down: function(self: Target, id: integer, x: number, y: number, pressure: number)
+		touch_move: function(self: Target, id: integer, x: number, y: number, pressure: number)
+		touch_up: function(self: Target, id: integer, x: number, y: number, pressure: number)
 		frame: function(self: Target, dt: number, wall: number)
 	end
 
@@ -75,7 +101,9 @@ local record replay
 end
 
 local MAGIC = "game-replay"
-local VERSION = 1
+-- Version 2 added the mouse and touch lines; a version 1 file reads as before.
+local VERSION = 2
+local READS: {string: boolean} = { ["1"] = true, ["2"] = true }
 
 -- Every byte that would split a line into words, or end it, and the escape character itself.
 local function escape(s: string): string
@@ -142,6 +170,27 @@ function replay.writer(write: function(line: string)): replay.Writer
 	function w:focus(focused: boolean)
 		line("focus", focused and "1" or "0")
 	end
+	function w:mouse_move(x: number, y: number, dx: number, dy: number)
+		line("mouse_move", number(x), number(y), number(dx), number(dy))
+	end
+	function w:mouse_down(button: integer, x: number, y: number, presses: integer)
+		line("mouse_down", tostring(button), number(x), number(y), tostring(presses))
+	end
+	function w:mouse_up(button: integer, x: number, y: number, presses: integer)
+		line("mouse_up", tostring(button), number(x), number(y), tostring(presses))
+	end
+	function w:wheel(dx: number, dy: number)
+		line("wheel", number(dx), number(dy))
+	end
+	function w:touch_down(id: integer, x: number, y: number, pressure: number)
+		line("touch_down", tostring(id), number(x), number(y), number(pressure))
+	end
+	function w:touch_move(id: integer, x: number, y: number, pressure: number)
+		line("touch_move", tostring(id), number(x), number(y), number(pressure))
+	end
+	function w:touch_up(id: integer, x: number, y: number, pressure: number)
+		line("touch_up", tostring(id), number(x), number(y), number(pressure))
+	end
 	function w:frame(dt: number, now: number)
 		assert(wall, "a recording's header comes before its frames")
 		if now ~= wall then
@@ -164,6 +213,13 @@ local ARITY: {string: integer} = {
 	focus = 1,
 	wall = 1,
 	frame = 1,
+	mouse_move = 4,
+	mouse_down = 4,
+	mouse_up = 4,
+	wheel = 2,
+	touch_down = 4,
+	touch_move = 4,
+	touch_up = 4,
 }
 
 local function words(s: string): {string}
@@ -198,8 +254,8 @@ function replay.parse(text: string): replay.Recording
 			if kind ~= MAGIC then
 				fail("not a chaperone replay")
 			end
-			if w[2] ~= tostring(VERSION) then
-				fail(("version %s; this build reads %d"):format(tostring(w[2]), VERSION))
+			if not READS[w[2] or ""] then
+				fail(("version %s; this build reads 1 to %d"):format(tostring(w[2]), VERSION))
 			end
 		elseif not kind then
 			-- blank lines (the file's last newline) say nothing
@@ -235,7 +291,22 @@ function replay.parse(text: string): replay.Recording
 				fail(("%s takes %d values"):format(kind, arity))
 			end
 			local s: replay.Step = { kind = kind }
-			if kind == "axis" then
+			local function whole(word: string): integer
+				local v = num(word)
+				if v % 1 ~= 0 then
+					fail("not a whole number: " .. word)
+				end
+				return math.floor(v)
+			end
+			if kind == "mouse_move" then
+				s.x, s.y, s.dx, s.dy = num(w[2]), num(w[3]), num(w[4]), num(w[5])
+			elseif kind == "mouse_down" or kind == "mouse_up" then
+				s.button, s.x, s.y, s.presses = whole(w[2]), num(w[3]), num(w[4]), whole(w[5])
+			elseif kind == "wheel" then
+				s.dx, s.dy = num(w[2]), num(w[3])
+			elseif kind:match("^touch_") then
+				s.id, s.x, s.y, s.pressure = whole(w[2]), num(w[3]), num(w[4]), num(w[5])
+			elseif kind == "axis" then
 				s.name, s.value = unescape(w[2]), num(w[3])
 			elseif kind == "wall" or kind == "frame" then
 				s.value = num(w[2])
@@ -274,6 +345,20 @@ function replay.play(rec: replay.Recording, target: replay.Target)
 			target:button_up(s.name)
 		elseif kind == "axis" then
 			target:axis(s.name, s.value)
+		elseif kind == "mouse_move" then
+			target:mouse_move(s.x, s.y, s.dx, s.dy)
+		elseif kind == "mouse_down" then
+			target:mouse_down(s.button, s.x, s.y, s.presses)
+		elseif kind == "mouse_up" then
+			target:mouse_up(s.button, s.x, s.y, s.presses)
+		elseif kind == "wheel" then
+			target:wheel(s.dx, s.dy)
+		elseif kind == "touch_down" then
+			target:touch_down(s.id, s.x, s.y, s.pressure)
+		elseif kind == "touch_move" then
+			target:touch_move(s.id, s.x, s.y, s.pressure)
+		elseif kind == "touch_up" then
+			target:touch_up(s.id, s.x, s.y, s.pressure)
 		else
 			target:focus(s.flag)
 		end
@@ -320,6 +405,32 @@ function replay.run(rec: replay.Recording, t: context.T, decode: replay.Decode)
 	end
 	function target:focus(focused: boolean)
 		t:focus(focused)
+	end
+	-- a press or release happens where it happened: the pointer is put there first, without a motion of its own
+	-- (the motion that brought it there has its own line)
+	local mouse = t.mouse
+	function target:mouse_move(x: number, y: number, dx: number, dy: number)
+		mouse:motion(x, y, dx, dy)
+	end
+	function target:mouse_down(button: integer, x: number, y: number, presses: integer)
+		mouse.x, mouse.y = x, y
+		mouse:down(button, presses)
+	end
+	function target:mouse_up(button: integer, x: number, y: number, presses: integer)
+		mouse.x, mouse.y = x, y
+		mouse:up(button, presses)
+	end
+	function target:wheel(dx: number, dy: number)
+		mouse:wheel(dx, dy)
+	end
+	function target:touch_down(id: integer, x: number, y: number, pressure: number)
+		t.touch:down(id, x, y, pressure)
+	end
+	function target:touch_move(id: integer, x: number, y: number, pressure: number)
+		t.touch:move(id, x, y, pressure)
+	end
+	function target:touch_up(id: integer, _: number, _: number, _: number)
+		t.touch:up(id)
 	end
 	function target:frame(dt: number, wall: number)
 		t:step(dt, wall)

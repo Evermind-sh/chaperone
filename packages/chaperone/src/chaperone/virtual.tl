@@ -1,13 +1,15 @@
 -- The virtual world an e2e run puts over LÖVE, for a host (chaperone.host): love.timer, os.time and os.date read the
 -- virtual clocks, the game's key and gamepad callbacks are fed by the virtual keyboard and pad (what a spec presses),
 -- love.keyboard.isDown and love.joystick report them, and love.graphics.setCanvas() with no canvas means the screen
--- canvas (with a stencil, like the window's), so the game draws offscreen. Real input is dropped. With `--record`, each
+-- canvas (with a stencil, like the window's), so the game draws offscreen. love.mouse and love.touch report the
+-- virtual mouse and touchscreen (chaperone.pointer). Real input is dropped. With `--record`, each
 -- input the game receives is also an event on the recording's timeline. LÖVE glue, covered by the example game's e2e
 -- specs (examples/basic/e2e/).
 local clock = require("chaperone.clock")
 local graphics = require("chaperone.graphics")
 local host = require("chaperone.host")
 local input = require("chaperone.input")
+local pointer = require("chaperone.pointer")
 
 local record virtual
 end
@@ -94,6 +96,145 @@ local function input_sink(h: host.Host): input.Sink
 	}
 end
 
+-- What the virtual mouse and touchscreen send the game: its own callbacks, when it has them, with LÖVE 11.5's
+-- arguments.
+local function pointer_sink(): pointer.Sink
+	return {
+		mousemoved = function(x: number, y: number, dx: number, dy: number, istouch: boolean)
+			if love.mousemoved then
+				love.mousemoved(x, y, dx, dy, istouch)
+			end
+		end,
+		mousepressed = function(x: number, y: number, button: integer, istouch: boolean, presses: integer)
+			if love.mousepressed then
+				love.mousepressed(x, y, button, istouch, presses)
+			end
+		end,
+		mousereleased = function(x: number, y: number, button: integer, istouch: boolean, presses: integer)
+			if love.mousereleased then
+				love.mousereleased(x, y, button, istouch, presses)
+			end
+		end,
+		wheelmoved = function(x: number, y: number)
+			if love.wheelmoved then
+				love.wheelmoved(x, y)
+			end
+		end,
+		touchpressed = function(id: any, x: number, y: number, dx: number, dy: number, pressure: number)
+			if love.touchpressed then
+				love.touchpressed(id, x, y, dx, dy, pressure)
+			end
+		end,
+		touchmoved = function(id: any, x: number, y: number, dx: number, dy: number, pressure: number)
+			if love.touchmoved then
+				love.touchmoved(id, x, y, dx, dy, pressure)
+			end
+		end,
+		touchreleased = function(id: any, x: number, y: number, dx: number, dy: number, pressure: number)
+			if love.touchreleased then
+				love.touchreleased(id, x, y, dx, dy, pressure)
+			end
+		end,
+	}
+end
+
+-- The mouse and touchscreen's events on the recording's timeline, as each reaches the game.
+local function record_pointer(h: host.Host, sink: pointer.Sink)
+	local raw = sink as {string: function(...: any)}
+	local KINDS: {string: {string}} = {
+		mousemoved = { "mouse_move", "x", "y", "dx", "dy", "touch" },
+		mousepressed = { "mouse_down", "x", "y", "button", "touch", "presses" },
+		mousereleased = { "mouse_up", "x", "y", "button", "touch", "presses" },
+		wheelmoved = { "wheel", "x", "y" },
+		touchpressed = { "touch_down", "id", "x", "y", "dx", "dy", "pressure" },
+		touchmoved = { "touch_move", "id", "x", "y", "dx", "dy", "pressure" },
+		touchreleased = { "touch_up", "id", "x", "y", "dx", "dy", "pressure" },
+	}
+	for name, fields in pairs(KINDS) do
+		local real = raw[name]
+		raw[name] = function(...: any)
+			local rec = h.rec
+			if rec then
+				local event: {string: any} = {}
+				for i = 2, #fields do
+					local v = select(i - 1, ...)
+					event[fields[i]] = fields[i] == "id" and tostring(v) or v
+				end
+				rec:event(fields[1], event)
+			end
+			real(...)
+		end
+	end
+end
+
+-- love.mouse and love.touch, answered from the virtual mouse and touchscreen.
+local function install_pointer(h: host.Host)
+	local m, touch = h.mouse, h.touch
+	local mouse = love.mouse as {string: any}
+	mouse.getPosition = function(): number, number
+		return m.x, m.y
+	end
+	mouse.getX = function(): number
+		return m.x
+	end
+	mouse.getY = function(): number
+		return m.y
+	end
+	-- moving the pointer from the game reports the motion, as SDL's warp does
+	mouse.setPosition = function(x: number, y: number)
+		m:move(x, y)
+	end
+	mouse.setX = function(x: number)
+		m:move(x, m.y)
+	end
+	mouse.setY = function(y: number)
+		m:move(m.x, y)
+	end
+	mouse.isDown = function(...: integer): boolean
+		return m:is_down(...)
+	end
+	mouse.getRelativeMode = function(): boolean
+		return m.relative
+	end
+	mouse.setRelativeMode = function(on: boolean)
+		m.relative = on
+	end
+	mouse.isVisible = function(): boolean
+		return m.visible
+	end
+	mouse.setVisible = function(on: boolean)
+		m.visible = on
+	end
+	mouse.isGrabbed = function(): boolean
+		return m.grabbed
+	end
+	mouse.setGrabbed = function(on: boolean)
+		m.grabbed = on
+	end
+	local lt = love.touch as {string: any}
+	lt.getTouches = function(): {any}
+		local ids: {any} = {}
+		for i, t in ipairs(touch.touches) do
+			ids[i] = t.id
+		end
+		return ids
+	end
+	lt.getPosition = function(id: any): number, number
+		local t = touch:find(id)
+		if not t then
+			error("Invalid active touch ID: " .. tostring(id), 2)
+		end
+		return t.x, t.y
+	end
+	lt.getPressure = function(id: any): number
+		local t = touch:find(id)
+		if not t then
+			error("Invalid active touch ID: " .. tostring(id), 2)
+		end
+		return t.pressure
+	end
+end
+
 -- Wraps each of `sink`'s functions so what reaches the game is also an event on the recording (once it has started).
 local function record_inputs(h: host.Host, sink: input.Sink)
 	local raw_sink = sink as {string: function(...: any)}
@@ -159,6 +300,15 @@ function virtual.install(h: host.Host)
 	h.keyboard = input.keyboard(sink, step, h.dt)
 	h.pad = input.gamepad(sink, step, h.dt)
 	h.joystick = virtual_joystick(h.pad)
+	local psink = pointer_sink()
+	if h.o.record then
+		record_pointer(h, psink)
+	end
+	h.mouse = pointer.mouse(psink, step, h.dt, function(): number
+		return h.clock.mono
+	end)
+	h.touch = pointer.touchscreen(psink, step, h.mouse)
+	install_pointer(h)
 
 	local keyboard, joystick = h.keyboard, h.joystick
 	local kb = love.keyboard as {string: any}

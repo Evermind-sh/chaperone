@@ -28,6 +28,13 @@ local NAMES = {
 	"gamepadreleased",
 	"gamepadaxis",
 	"focus",
+	"mousemoved",
+	"mousepressed",
+	"mousereleased",
+	"wheelmoved",
+	"touchpressed",
+	"touchmoved",
+	"touchreleased",
 }
 
 local function encode(contents: string): string
@@ -155,6 +162,60 @@ function capture.start(write: function(line: string), opts?: capture.Options): f
 			w:focus(focused)
 		end
 		call("focus", focused)
+	end
+	-- A mouse event SDL made from a touch (`istouch`) is not recorded: the replayed touch makes it again.
+	cb.mousemoved = function(x: number, y: number, dx: number, dy: number, istouch: boolean)
+		if loaded and not istouch then
+			w:mouse_move(x, y, dx, dy)
+		end
+		call("mousemoved", x, y, dx, dy, istouch)
+	end
+	cb.mousepressed = function(x: number, y: number, button: integer, istouch: boolean, presses: integer)
+		if loaded and not istouch then
+			w:mouse_down(button, x, y, presses)
+		end
+		call("mousepressed", x, y, button, istouch, presses)
+	end
+	cb.mousereleased = function(x: number, y: number, button: integer, istouch: boolean, presses: integer)
+		if loaded and not istouch then
+			w:mouse_up(button, x, y, presses)
+		end
+		call("mousereleased", x, y, button, istouch, presses)
+	end
+	cb.wheelmoved = function(x: number, y: number)
+		if loaded then
+			w:wheel(x, y)
+		end
+		call("wheelmoved", x, y)
+	end
+	-- A touch's id is LÖVE's light userdata, different every run: the recording numbers fingers from 1 instead.
+	local fingers: {any: integer} = {}
+	local next_finger = 0
+	local function finger(id: any): integer
+		if not fingers[id] then
+			next_finger = next_finger + 1
+			fingers[id] = next_finger
+		end
+		return fingers[id]
+	end
+	cb.touchpressed = function(id: any, x: number, y: number, dx: number, dy: number, pressure: number)
+		if loaded then
+			w:touch_down(finger(id), x, y, pressure)
+		end
+		call("touchpressed", id, x, y, dx, dy, pressure)
+	end
+	cb.touchmoved = function(id: any, x: number, y: number, dx: number, dy: number, pressure: number)
+		if loaded then
+			w:touch_move(finger(id), x, y, pressure)
+		end
+		call("touchmoved", id, x, y, dx, dy, pressure)
+	end
+	cb.touchreleased = function(id: any, x: number, y: number, dx: number, dy: number, pressure: number)
+		if loaded then
+			w:touch_up(finger(id), x, y, pressure)
+			fingers[id] = nil
+		end
+		call("touchreleased", id, x, y, dx, dy, pressure)
 	end
 	return function()
 		for _, name in ipairs(NAMES) do

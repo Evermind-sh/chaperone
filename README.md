@@ -160,6 +160,24 @@ Input goes through the game's own callbacks (`love.keypressed`, `love.gamepadpre
 |                       | `:axis(name, value)`     | Sets an axis (`leftx`, `triggerleft`, ...) to -1..1 until changed |
 |                       | `:get_axis(name)`        | Reads an axis                                                     |
 
+The mouse and the touchscreen are virtual too. Their events reach the game's `love.mousemoved`, `love.mousepressed`
+(with LÖVE's `istouch` and `presses`, which counts double clicks), `love.mousereleased`, `love.wheelmoved`,
+`love.touchpressed`, `love.touchmoved` and `love.touchreleased`. `love.mouse` (`getPosition`, `isDown`, relative mode,
+visibility and grab) and `love.touch` (`getTouches`, `getPosition`, `getPressure`) report them. As SDL does on a
+desktop, the first finger also moves and presses the mouse's left button, with `istouch` true.
+
+| Call                                    | What it does                                                               |
+| --------------------------------------- | -------------------------------------------------------------------------- |
+| `t:click(x, y, button?)`                | Moves the mouse there and clicks `button` (1, the left, by default)        |
+| `t:click_mark(name, button?)`           | Clicks the middle of the first [UI mark](#ui-marks) of that kind or text   |
+| `t:mouse_move(x, y)`                    | Moves the mouse                                                            |
+| `t:drag(x1, y1, x2, y2, seconds?, b?)`  | Presses at x1, y1, moves to x2, y2 over `seconds` (default 0.25), lets go  |
+| `t:wheel(dx, dy)`                       | Turns the wheel: `dy` positive is up                                       |
+| `t:tap(x, y)`                           | A finger down for one frame                                                |
+| `t:touch_down(id, x, y, pressure?)`     | Puts finger `id` (any value) down; `touch_move` and `touch_up` take the id |
+| `t.mouse:down(b)`, `:up(b)`, `:move_by` | Holds a button, lets go, moves by an offset (only motion in relative mode) |
+| `t.touch.touches`, `t.mouse.x`, `.y`    | The fingers down, in order, and where the mouse is                         |
+
 `t:focus(focused)` tells the game its window gained or lost focus.
 
 ### State and saves
@@ -251,7 +269,8 @@ To record goldens the way a Linux CI on Ubuntu 24.04 does, build an image once w
 ```dockerfile
 # Dockerfile
 FROM ubuntu:24.04
-RUN apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
+# the image leaves out man pages, and the love package's install script links its own
+RUN rm -f /etc/dpkg/dpkg.cfg.d/excludes && apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
     luajit libluajit-5.1-dev build-essential unzip curl ca-certificates love xvfb xauth
 # Ubuntu's own luarocks is too old (see Install); check the tarball's SHA-256 before trusting it
 RUN curl -fsSL https://luarocks.github.io/luarocks/releases/luarocks-3.13.0.tar.gz | tar -xz \
@@ -453,8 +472,8 @@ A timeline line looks like this:
 | `events`       | What happened since the last frame, each with a `kind`                                    |
 | `end`          | True on the last line, which also has the test's `status` and `error`                     |
 
-Event kinds are `key`, `key_up`, `text`, `button`, `button_up`, `axis`, `clock`, `reload`, `screenshot`, `ui` and
-`mark`. `t:mark(name)` adds a `mark` event of your own, for example to cut a video on; it does nothing when not
+Event kinds are `key`, `key_up`, `text`, `button`, `button_up`, `axis`, `mouse_move`, `mouse_down`, `mouse_up`,
+`wheel`, `touch_down`, `touch_move`, `touch_up`, `clock`, `reload`, `screenshot`, `ui` and `mark`. `t:mark(name)` adds a `mark` event of your own, for example to cut a video on; it does nothing when not
 recording.
 
 ### UI marks
@@ -496,16 +515,20 @@ game keeps saves elsewhere, name them with `CHAPERONE_SAVES` (the folder) and `C
 separated by commas). They are restored into the save folder under the same names. Check what a save contains before
 sharing a recording.
 
+The mouse, its wheel and the touchscreen are recorded and replayed too. Touch ids, which LÖVE makes anew each run, are
+numbered from 1 in the order fingers went down; the mouse events SDL makes from a touch are not recorded, since the
+replayed touch makes them again.
+
 Anything else the game reads is not recorded: the network, other files, or the time read by other means.
 
 ### The .replay format
 
-Version 1 is text, one item per line, words separated by spaces. Names and text are percent-escaped (`%20` is a space,
+Version 2 is text, one item per line, words separated by spaces. Names and text are percent-escaped (`%20` is a space,
 `%25` a percent sign). Numbers have 17 significant digits, so they read back exactly.
 
 | Line                   | Meaning                                                           |
 | ---------------------- | ----------------------------------------------------------------- |
-| `game-replay 1`        | The format's name and version; always the first line              |
+| `game-replay 2`        | The format's name and version; always the first line              |
 | `seed <n>`             | The seed of `love.math` and `math.random`                         |
 | `clock <seconds>`      | `os.time()` at `love.load`                                        |
 | `mono <seconds>`       | `love.timer.getTime()` at `love.load`                             |
@@ -521,6 +544,18 @@ Version 1 is text, one item per line, words separated by spaces. Names and text 
 | `focus 0`, `focus 1`   | `love.focus`                                                      |
 | `wall <seconds>`       | `os.time()` changed; the frames after this line see the new value |
 | `frame <dt>`           | One `love.update(dt)`, after the events above it                  |
+
+Version 2 added the mouse and touch lines, and chaperone reads version 1 files as before:
+
+| Line                           | Meaning                                                                |
+| ------------------------------ | ---------------------------------------------------------------------- |
+| `mouse_move <x> <y> <dx> <dy>` | `love.mousemoved`; the pointer ends at x, y                            |
+| `mouse_down <b> <x> <y> <n>`   | `love.mousepressed` of button `b` at x, y, its `n`th click in a row    |
+| `mouse_up <b> <x> <y> <n>`     | `love.mousereleased`                                                   |
+| `wheel <dx> <dy>`              | `love.wheelmoved`                                                      |
+| `touch_down <id> <x> <y> <p>`  | `love.touchpressed` of finger `id` (numbered from 1) with pressure `p` |
+| `touch_move <id> <x> <y> <p>`  | `love.touchmoved`                                                      |
+| `touch_up <id> <x> <y> <p>`    | `love.touchreleased`                                                   |
 
 ## Agent mode
 
@@ -557,6 +592,7 @@ stdin and reads replies from stdout, one JSON object per line. The game stands s
 | ------------------------------------------------------------------------ | ------------------------------------- |
 | `{"cmd": "observe"}`                                                     | An observation                        |
 | `{"cmd": "act", "held": [], "pressed": [], "released": [], "frames": n}` | An observation, after stepping        |
+| `{"cmd": "act", "click": {"x": 10, "y": 20}, "tap": [...]}`              | The same, after clicking or tapping   |
 | `{"cmd": "shoot"}`                                                       | `{"ok": true, "type": "shot", ...}`   |
 | `{"cmd": "ask", "sql": "SELECT ...", "params": []}`                      | `{"ok": true, "type": "answer", ...}` |
 | `{"cmd": "schema"}`                                                      | `{"ok": true, "type": "schema", ...}` |
@@ -576,6 +612,9 @@ In an `act`, names are the game's actions, not keys, and every field is optional
 - `pressed` is tapped: each goes down for one frame, in order, with a frame between taps. The taps count towards
   `frames`.
 - `released` comes up before the frames step, or after them if the same act also holds it.
+- `click` and `tap` are points on the screen, `{"x": 10, "y": 20}` or a list of them; a click may name its
+  `button` (1, the left, by default). Each goes down for one frame after the `pressed` taps, in the order given, and
+  counts towards `frames` the same way.
 - `frames` is how many to step (default 1).
 
 An observation has `state` (what the game shows the agent), `changes` (what its event log gained since the last one),
@@ -636,7 +675,7 @@ would make the counts wrong.
 ## Limits
 
 - LÖVE 11.5 on macOS or Linux. Windows is not supported: the runner needs `sh`.
-- The mouse and touch are not simulated, in specs or in replays. Sound and the network are not replaced.
+- Sound and the network are not replaced.
 - The game's own `love.run` is not used in a spec; chaperone's loop calls `love.update` and `love.draw`.
 - `love.event.quit()` during a spec counts as the window being closed and fails the test. Call `love.quit()` to test
   what the game does when it closes.
