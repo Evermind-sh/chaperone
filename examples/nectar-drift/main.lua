@@ -173,7 +173,10 @@ function love.keypressed(key)
 		end
 		return
 	end
-	if KEYS[key] then
+	if key == "f5" then
+		-- starts the game over from its first line, as a player who changed a setting that needs it would
+		love.event.quit("restart")
+	elseif KEYS[key] then
 		act(KEYS[key])
 	end
 end
@@ -436,13 +439,18 @@ function love.draw()
 	draw_mute()
 end
 
+-- Closing the window mid-round pauses it rather than losing it: the quit is aborted, and closing again quits.
 function love.quit()
+	if game.screen == "play" and not game.paused then
+		game.paused = true
+		return true
+	end
 	save.write(game.data)
 	return false
 end
 
--- The game steps on its own fixed-step loop, unless the command line says --variable-step. In an e2e run chaperone
--- drives its own loop, which calls love.update and love.draw itself, so the game leaves love.run to it.
-if not loop.variable(arg) and not (found and chaperone.running()) then
+-- The game steps on its own fixed-step loop, unless the command line says --variable-step. An e2e run steps this loop
+-- too, a frame at a time on its virtual clock.
+if not loop.variable(arg) then
 	love.run = loop.run
 end

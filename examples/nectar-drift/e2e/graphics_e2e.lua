@@ -2,6 +2,9 @@
 -- screenshots can mask what changes from run to run.
 local chaperone = require("chaperone")
 
+-- The title's large text: Mesa on Linux blends three of its edge pixels to colours a Mac's GPU draws nowhere near them
+local TEXT = { max_diff_pixels = 4 }
+
 local NIGHT = { year = 2026, month = 5, day = 20, hour = 23 }
 
 -- Replaces love.draw with `draw(real)` for one frame, as a game's bug would, and puts it back.
@@ -68,7 +71,7 @@ return chaperone.file(function(s)
 
 	s:test("an error inside love.draw leaves no state behind", function(t)
 		t:frames(1)
-		t:screenshot("menu")
+		t:screenshot("menu", TEXT)
 		local own = love.graphics.newCanvas(16, 16)
 		local ok = with_draw(t, function(real)
 			love.graphics.push("all")
@@ -82,7 +85,7 @@ return chaperone.file(function(s)
 		t:expect(ok):to_be(false)
 		t:frames(1)
 		t:expect(love.graphics.getStackDepth()):to_be(0)
-		t:screenshot("menu")
+		t:screenshot("menu", TEXT)
 	end)
 
 	s:test("the next test draws as usual after one that raised in love.update", function(t)
@@ -97,7 +100,7 @@ return chaperone.file(function(s)
 		love.update = real
 		t:expect(ok):to_be(false)
 		t:frames(1)
-		t:screenshot("menu")
+		t:screenshot("menu", TEXT)
 	end)
 
 	s:test("masks hide what moves: rectangles and UI marks", function(t)

@@ -8,6 +8,8 @@ local type measure = require("chaperone.measure")
 local type operations = require("chaperone.operations")
 local snapshot = require("chaperone.snapshot")
 local type agent = require("chaperone.agent")
+local type audio = require("chaperone.audio")
+local type network = require("chaperone.network")
 
 local record context
 	record Info
@@ -93,6 +95,24 @@ local record context
 		touch_down: function(self: T, id: any, x: number, y: number, pressure?: number)
 		touch_move: function(self: T, id: any, x: number, y: number, pressure?: number)
 		touch_up: function(self: T, id: any)
+		-- Steps frames until the game quits (love.event.quit, or its own love.run returning), failing after `timeout`
+		-- game seconds; with `status`, it must quit with that exit status (0, 1, "restart"). Passes at once for a quit
+		-- that already happened. A quit the test doesn't expect fails it.
+		expect_quit: function(self: T, status?: any, timeout?: number)
+		-- Closes the window, as a player would: love.quit runs, and may abort it. Steps one frame and returns whether
+		-- the game quit.
+		quit: function(self: T): boolean
+		-- Every sound the game started in this test, first to last (chaperone.audio).
+		sounds: function(self: T): {audio.Play}
+		-- Steps frames until the game plays `sound` (its Source, or its file's name, with or without folder and
+		-- extension), failing after `timeout` game seconds; passes at once if it already did in this test. Returns the
+		-- play.
+		expect_sound: function(self: T, sound: any, timeout?: number): audio.Play
+		-- Every request the game made in this test, first to last (chaperone.network).
+		requests: function(self: T): {network.Request}
+		-- Answers requests to `key` ("[METHOD ]url", or a prefix ending in "*") with `answer` for the rest of this
+		-- test, before the config's routes.
+		route: function(self: T, key: string, answer: network.Route)
 		-- Writes a file into the save folder (seed data before a reload).
 		write_save: function(self: T, path: string, contents: string)
 		-- A file from the save folder, or nil.

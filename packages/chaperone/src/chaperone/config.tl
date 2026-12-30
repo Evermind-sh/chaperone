@@ -7,6 +7,7 @@
 --
 -- Every field is optional; command-line options override the run defaults.
 local context = require("chaperone.context")
+local type network = require("chaperone.network")
 local runner = require("chaperone.runner")
 
 local record config
@@ -79,6 +80,15 @@ local record config
 		-- draws differently on each; a missing one falls back to the shared golden.
 		-- @optional
 		platform_snapshots: boolean
+		-- Replace love.audio with a silent one on the virtual clock that logs every sound (`t:sounds()`); default true.
+		-- Turn off to hear the game.
+		-- @optional
+		audio: boolean
+		-- The network's answers: routes from "[METHOD ]url" (or a prefix ending in "*") to a response, or a function of
+		-- the request that returns one (chaperone.network). An e2e run blocks the network by default, so a request no
+		-- route answers fails as an unreachable server's would; `false` leaves the real network to the game.
+		-- @optional
+		network: boolean | {string: network.Route}
 	end
 end
 

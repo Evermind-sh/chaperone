@@ -1,6 +1,9 @@
 -- The menu: moving the selection with keys, the d-pad and the wheel, and the greeting that follows the wall clock.
 local chaperone = require("chaperone")
 
+-- The title's large text: Mesa on Linux blends three of its edge pixels to colours a Mac's GPU draws nowhere near them
+local TEXT = { max_diff_pixels = 4 }
+
 return chaperone.file(function(s)
 	s:before_each(function(t)
 		t:reset()
@@ -11,7 +14,7 @@ return chaperone.file(function(s)
 		t:frames(1)
 		t:expect(game.screen):to_be("menu")
 		t:expect(game.selected):to_be(1)
-		t:screenshot("menu")
+		t:screenshot("menu", TEXT)
 	end)
 
 	s:test("the arrow keys move the selection and wrap around", function(t)
@@ -39,11 +42,11 @@ return chaperone.file(function(s)
 		t:frames(1)
 		t.clock:set({ year = 2026, month = 5, day = 20, hour = 18 })
 		t:frames(1)
-		t:screenshot("dusk")
+		t:screenshot("dusk", TEXT)
 		t.clock:set({ year = 2026, month = 5, day = 20, hour = 23 })
 		t:frames(1)
 		-- the menu is drawn at night without the lantern, which only the garden uses
-		t:screenshot("night")
+		t:screenshot("night", TEXT)
 		t:expect(game.screen):to_be("menu")
 	end)
 

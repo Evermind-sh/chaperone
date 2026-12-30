@@ -214,8 +214,8 @@ local function measured(
 			end
 			spent.update, spent.draw, spent.present, spent.kb_update, spent.kb_draw = 0, 0, 0, 0, 0
 			local heap = collectgarbage("count")
-			love.event.pump()
-			for name in love.event.poll() do
+			h.real_pump()
+			for name in h.real_poll() do
 				if name == "quit" then
 					h.closed = true
 				end

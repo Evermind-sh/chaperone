@@ -29,6 +29,7 @@ local replay = require("chaperone.replay")
 local report = require("chaperone.report")
 local runner = require("chaperone.runner")
 local snapshot = require("chaperone.snapshot")
+local takeover = require("chaperone.takeover")
 local tester = require("chaperone.tester")
 local virtual = require("chaperone.virtual")
 
@@ -131,7 +132,9 @@ local function load_file(h: host.Host): runner.File<context.T>
 end
 
 -- The project config wraps the file: setup and the first load are its first before_all hooks (so a game that fails
--- to load fails every test), its each-hooks run outside the file's, and fixture cleanups run last.
+-- to load fails every test), its each-hooks run outside the file's, and fixture cleanups run last. Before them all,
+-- each test starts with no sounds or requests logged and none of the last test's routes; after them all, a quit the
+-- test didn't expect fails it.
 local function wrap_hooks(h: host.Host, file: runner.File<context.T>, clean_fixtures: function(t: context.T))
 	local cfg = h.cfg
 	local root = file.root
@@ -157,6 +160,22 @@ local function wrap_hooks(h: host.Host, file: runner.File<context.T>, clean_fixt
 		root.after_each[#root.after_each + 1] = cfg.after_each
 	end
 	root.after_each[#root.after_each + 1] = clean_fixtures
+	table.insert(root.before_each, 1, function(_: context.T)
+		if h.mixer then
+			h.mixer.plays = {}
+		end
+		if h.net then
+			h.net:reset()
+		end
+	end)
+	root.after_each[#root.after_each + 1] = function(_: context.T)
+		local q = h.quit
+		if q and not q.expected then
+			-- said once: the game stays quit, and the next test's first frame says so
+			q.expected = true
+			error(host.quit_message({ status = q.status, expected = false }), 0)
+		end
+	end
 end
 
 -- Prints the run's summary and, with `--out`, writes its JSON report; returns the exit code.
@@ -193,7 +212,7 @@ local function play_agent(h: host.Host, run: args.AgentRun)
 		h.clock:set(start)
 	end
 	if h.cfg.load ~= false then
-		love.load({} as {string}, {} as {string})
+		host.load(h, {})
 	end
 	agent_run.drive(h, run)
 end
@@ -225,7 +244,7 @@ function driver.install(o: args.Options, exposed: function(name: string): any)
 		end
 	end
 
-	love.run = function(): function(): number | string | nil
+	local function run(): function(): number | string | nil
 		if not o.headed then
 			-- frames never wait on the display: with vsync each present blocks for a refresh, so a spec would run at
 			-- real speed and a long one could pass the runner's per-file limit. The window is already offscreen
@@ -270,6 +289,9 @@ function driver.install(o: args.Options, exposed: function(name: string): any)
 			return code
 		end
 	end
+	-- main.lua sets a love.run of the game's own after this, and it must not undo the run's: it is kept for the host
+	-- to step instead of calling love.update and love.draw itself
+	h.game_run = takeover.field(love as table, "run", run) as function(): function(): function(): any
 end
 
 return driver

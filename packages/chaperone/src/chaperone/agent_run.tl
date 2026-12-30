@@ -80,7 +80,7 @@ function agent_run.setup(h: host.Host, start: {string: any})
 	-- `love.quit` writes the save without the quit event a `love.event.quit` would queue, which the frame loop
 	-- would turn into a closed window
 	love.quit()
-	love.load({} as {string}, {} as {string})
+	host.load(h, {})
 	host.frame(h)
 	(given(h, "agent_reopen") as function({string: any}))(start)
 	host.frame(h)

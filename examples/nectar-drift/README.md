@@ -18,6 +18,7 @@ It exists to put every part of chaperone to work, so it has a little of everythi
 | Sound and music         | `sound.lua`                                                                            |
 | An online feature       | `online.lua`: the daily garden's seed and its scores over HTTP, with an offline answer |
 | Its own `love.run`      | `loop.lua`: a fixed 1/120 s step; `--variable-step` keeps LÖVE's default loop          |
+| Quitting                | Quit in the menu; F5 restarts; closing the window mid-round pauses it first            |
 | UI marks                | `marks.lua`                                                                            |
 
 Play it with `love examples/nectar-drift`, and run its specs with `pnpm nx e2e example-nectar-drift`.

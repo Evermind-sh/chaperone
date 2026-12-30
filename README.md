@@ -51,6 +51,9 @@ end)
   - [Time](#time)
   - [Input](#input)
   - [State and saves](#state-and-saves)
+  - [Quitting](#quitting)
+  - [The game's own loop](#the-games-own-loop)
+  - [Sound and the network](#sound-and-the-network)
   - [Expectations](#expectations)
   - [Screenshots](#screenshots)
     - [Goldens on more than one system](#goldens-on-more-than-one-system)
@@ -153,7 +156,8 @@ between. A second argument to `chaperone.file`, a list of strings, is passed to 
 
 ### Time
 
-Each frame calls `love.update(dt)` and `love.draw()` with the same `dt`, 1/60 s unless the config sets another.
+Each frame calls `love.update(dt)` and `love.draw()` with the same `dt`, 1/60 s unless the config sets another. A game
+with a `love.run` of its own runs that loop instead, a frame at a time ([the game's own loop](#the-games-own-loop)).
 
 | Call                                 | What it does                                                              |
 | ------------------------------------ | ------------------------------------------------------------------------- |
@@ -225,7 +229,74 @@ Each worker process has its own save folder, emptied when the run starts, so a r
 | `t.info`, `t.worker`           | The running test's `path` and `title`, and this process's worker number |
 
 `love.load` has to reset all of the game's state for `t:reload` and `t:reset` to give a clean start. To test closing and
-reopening the game, call `love.quit()` and then `t:reload()`.
+reopening the game, call `t:quit()` and then `t:reload()`.
+
+### Quitting
+
+`love.event.quit(status)` (and `love.event.quit("restart")`) works as in LÖVE: on the next frame `love.quit` runs, and
+unless it returns true to abort, the game has quit. From then on it steps no frames until `t:reload()` or `t:reset()`
+starts it again. A test has to say it expects the quit; one it doesn't expect fails it, with the exit status.
+
+| Call                               | What it does                                                                     |
+| ---------------------------------- | -------------------------------------------------------------------------------- |
+| `t:expect_quit(status?, timeout?)` | Steps frames until the game quits, with `status` (0, 1, `"restart"`) if given    |
+| `t:quit()`                         | Closes the window: `love.quit` runs and may abort; returns whether the game quit |
+
+`t:expect_quit` passes at once for a quit that already happened, so it can follow the press that quits.
+`love.event.push` and `love.event.poll` work on the game's own queue: what it pushes reaches `love.handlers` (or its
+own loop) on the next frame.
+
+### The game's own loop
+
+A game that sets `love.run` (after `chaperone.attach`, as main.lua does) is run on that loop: chaperone keeps its own
+`love.run` in place and calls the game's, and each frame is one call of the step function it returned. `t:reload()`
+calls the game's `love.run` again, which calls `love.load` with the reload's arguments. What the loop gets:
+
+- `love.timer.step()` returns the frame's `dt`, and `love.timer.getTime()` the virtual clock, so a fixed-step
+  accumulator steps as it would at 60 frames a second. `love.timer.sleep` returns at once.
+- `love.event.pump()` does nothing, and `love.event.poll()` yields the game's own events and its quit. Real input is
+  dropped, as always; the virtual keyboard, gamepad, mouse and touch call the game's callbacks directly.
+- What it draws before `love.graphics.present()` lands on the screen canvas, which screenshots read. A frame of the
+  loop always draws, even under `--skip-draw`.
+- A step function that returns a value has quit, with that exit status.
+
+`t:measure` and `t:timed` still call `love.update` and `love.draw` themselves.
+
+### Sound and the network
+
+An e2e run makes no sound and reaches no server.
+
+`love.audio` is virtual: Sources play on the virtual clock, report `isPlaying`, `tell`, looping, volume and pitch as
+LÖVE's do, stop by themselves at their end, and take every other setter without doing anything. Every sound the game
+starts is logged for the test, and on a recording's timeline. `t:reload()` stops them all. `audio = false` in the config
+keeps the real `love.audio`.
+
+| Call                              | What it does                                                                          |
+| --------------------------------- | ------------------------------------------------------------------------------------- |
+| `t:sounds()`                      | The sounds started in this test: `name`, `source`, `at`, `looping`, `volume`, `pitch` |
+| `t:expect_sound(sound, timeout?)` | Steps frames until `sound` plays (its Source, or its file: `"sfx/hit.ogg"`, `"hit"`)  |
+
+The network is blocked. LuaSocket (`socket`, `socket.http` and the rest), `ssl.https` and `enet` are replaced, so a
+request is answered from routes, and fails as an unreachable server's would (`nil, "chaperone: no route for ..."`)
+when none matches. `network = false` in the config leaves the real network to the game.
+
+```lua
+-- e2e/config.lua: answers every test gets
+network = {
+	["GET https://api.example/v1/daily"] = { body = "seed=42" },
+	["https://cdn.example/*"] = { status = 404 }, -- a prefix, any method
+},
+
+-- in a test: for this test only, before the config's
+t:route("POST https://api.example/v1/scores", function(request)
+	return { status = 201, body = "ok" } -- or nil: unreachable; or { error = "timeout" }
+end)
+t:expect(t:requests()[1].body):to_be("score=3")
+```
+
+A game with an HTTP client of its own (a C library, or one in a `love.thread`) can ask chaperone first:
+`chaperone.request({ method = "GET", url = url, headers = {}, body = nil })` returns the routed response in an e2e
+run, and `nil, "not blocked"` outside one, where the game makes the request itself.
 
 ### Expectations
 
@@ -286,7 +357,8 @@ GPUs blend edges and text a little differently, so goldens recorded on a laptop 
 
 1. Record them where CI runs. CI on Linux usually draws with Mesa's software renderer under Xvfb, which a container
    reproduces on any machine (below).
-2. Mask what is drawn differently, or turn on `anti_aliasing`, or raise `threshold`.
+2. Mask what is drawn differently, turn on `anti_aliasing`, raise `threshold`, or allow a few stray pixels with
+   `max_diff_pixels`.
 3. Keep goldens per system: `platform_snapshots = true` in the config (or `platform = true` on one screenshot) reads
    and writes them in `__snapshots__/<macos|linux|windows>/<spec>/`, and falls back to the shared
    `__snapshots__/<spec>/` golden when a system has none of its own.
@@ -298,7 +370,8 @@ To record goldens the way a Linux CI on Ubuntu 24.04 does, build an image once w
 # Dockerfile
 FROM ubuntu:24.04
 # the image leaves out man pages, and the love package's install script links its own
-RUN rm -f /etc/dpkg/dpkg.cfg.d/excludes && apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
+RUN echo 'path-include=/usr/share/man/man6/love*' > /etc/dpkg/dpkg.cfg.d/zz-love-man && mkdir -p /usr/share/man/man6 \
+ && apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends \
     luajit libluajit-5.1-dev build-essential unzip curl ca-certificates love xvfb xauth
 # Ubuntu's own luarocks is too old (see Install); check the tarball's SHA-256 before trusting it
 RUN curl -fsSL https://luarocks.github.io/luarocks/releases/luarocks-3.13.0.tar.gz | tar -xz \
@@ -306,15 +379,18 @@ RUN curl -fsSL https://luarocks.github.io/luarocks/releases/luarocks-3.13.0.tar.
  && cd .. && rm -rf luarocks-3.13.0 && luarocks install chaperone
 ```
 
-and run the specs in it from the game's folder (`--platform linux/amd64` matches an x86-64 CI on an Arm machine):
+and run the specs in it from the game's folder (`--platform linux/amd64` matches an x86-64 CI on an Arm machine, but
+slow; `linux/arm64` runs natively, but its Mesa blends some edges differently from x86-64's). `--init` matters:
+without it xvfb-run is the container's first process and waits forever for Xvfb:
 
 ```sh
 docker build --platform linux/amd64 -t goldens .
-docker run --rm --platform linux/amd64 -v "$PWD:/game" -w /game -e SDL_AUDIODRIVER=dummy goldens \
+docker run --rm --init --platform linux/amd64 -v "$PWD:/game" -w /game -e SDL_AUDIODRIVER=dummy goldens \
   xvfb-run -a -s "-screen 0 1280x1024x24" chaperone run --update-snapshots
 ```
 
-In this repository, `tools/linux.sh <command>` does the same with the checkout's own build.
+In this repository, `tools/linux.sh <command>` does the same with the checkout's own build
+(`CHAPERONE_LINUX_PLATFORM=linux/arm64` runs natively on an Arm machine, for a quick check rather than goldens).
 
 ### Tests and hooks
 
@@ -369,6 +445,8 @@ return chaperone.config({
 | `identity`                  | `function(base, worker)` returning the save identity, different for each worker |
 | `marks`                     | The game's [UI marks](#ui-marks) module, for recordings and screenshot masks    |
 | `platform_snapshots`        | Keep goldens per system (`__snapshots__/<platform>/`), falling back to shared   |
+| `audio`                     | `false` keeps the real `love.audio` (default: a silent one that logs sounds)    |
+| `network`                   | Routes answering the game's requests, or `false` for the real network           |
 
 `--seed`, `--clock` and `--timeout` override the config.
 
@@ -501,7 +579,7 @@ A timeline line looks like this:
 | `end`          | True on the last line, which also has the test's `status` and `error`                     |
 
 Event kinds are `key`, `key_up`, `text`, `button`, `button_up`, `axis`, `mouse_move`, `mouse_down`, `mouse_up`,
-`wheel`, `touch_down`, `touch_move`, `touch_up`, `clock`, `reload`, `screenshot`, `ui` and `mark`. `t:mark(name)` adds a `mark` event of your own, for example to cut a video on; it does nothing when not
+`wheel`, `touch_down`, `touch_move`, `touch_up`, `sound`, `quit`, `clock`, `reload`, `screenshot`, `ui` and `mark`. `t:mark(name)` adds a `mark` event of your own, for example to cut a video on; it does nothing when not
 recording.
 
 ### UI marks
@@ -703,10 +781,8 @@ would make the counts wrong.
 ## Limits
 
 - LÖVE 11.5 on macOS or Linux. Windows is not supported: the runner needs `sh`.
-- Sound and the network are not replaced.
-- The game's own `love.run` is not used in a spec; chaperone's loop calls `love.update` and `love.draw`.
-- `love.event.quit()` during a spec counts as the window being closed and fails the test. Call `love.quit()` to test
-  what the game does when it closes.
+- Code in a `love.thread` or a C library has its own network modules, which chaperone can't replace. Have it ask
+  [`chaperone.request`](#sound-and-the-network) first, or expose a seam a spec can stub.
 - GPUs draw blended edges and text differently, which chaperone can't change. If goldens recorded on one machine fail
   on another, see [goldens on more than one system](#goldens-on-more-than-one-system).
 - A timeline's `stack` is filled only for specs in a folder named `e2e` inside the game.

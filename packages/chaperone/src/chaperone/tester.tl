@@ -3,6 +3,7 @@
 -- the example game's e2e specs (examples/basic/e2e/).
 local type agent = require("chaperone.agent")
 local agent_run = require("chaperone.agent_run")
+local audio = require("chaperone.audio")
 local context = require("chaperone.context")
 local expect = require("chaperone.expect")
 local host = require("chaperone.host")
@@ -10,6 +11,7 @@ local shots = require("chaperone.shots")
 local snapshot = require("chaperone.snapshot")
 local timing = require("chaperone.timing")
 local type measure = require("chaperone.measure")
+local type network = require("chaperone.network")
 
 local record tester
 end
@@ -113,10 +115,7 @@ function tester.new(h: host.Host): context.T, function(t: context.T)
 		local seed = value or h.seed_value
 		love.math.setRandomSeed(seed)
 		math.randomseed(seed)
-		if love.load then
-			local a = argv or load_args
-			love.load(a, a)
-		end
+		host.load(h, argv or load_args)
 		-- the game before the reload is garbage now: collected at once, so its canvases (freed only when Lua collects
 		-- them) leave the GPU's texture memory before the spec reads it
 		collectgarbage("collect")
@@ -165,6 +164,78 @@ function tester.new(h: host.Host): context.T, function(t: context.T)
 	end
 	function t:touch_up(id: any)
 		touch:up(id)
+	end
+	function t:expect_quit(status?: any, timeout?: number)
+		local limit = timeout or h.timeout
+		local waited: number = 0
+		while not h.quit do
+			if waited >= limit then
+				expect.fail(("the game didn't quit within %.2f s"):format(waited))
+			end
+			waited = waited + wait()
+		end
+		local q = h.quit
+		q.expected = true
+		if status ~= nil and q.status ~= status then
+			expect.fail(("the game quit with exit status %s, not %s"):format(tostring(q.status), tostring(status)))
+		end
+	end
+	function t:quit(): boolean
+		h.events:push("quit")
+		host.frame(h)
+		if h.quit then
+			h.quit.expected = true
+			return true
+		end
+		return false
+	end
+	local function mixer(): audio.Mixer
+		if not h.mixer then
+			expect.fail("the config turns the virtual audio off (audio = false), so no sounds are logged")
+		end
+		return h.mixer
+	end
+	function t:sounds(): {audio.Play}
+		return mixer().plays
+	end
+	function t:expect_sound(sound: any, timeout?: number): audio.Play
+		local m = mixer()
+		local limit = timeout or h.timeout
+		local waited: number = 0
+		while true do
+			for _, p in ipairs(m.plays) do
+				if audio.matches(p, sound) then
+					return p
+				end
+			end
+			if waited >= limit then
+				local played: {string} = {}
+				for i, p in ipairs(m.plays) do
+					played[i] = audio.describe(p, m)
+				end
+				local wanted = sound is string and ("%q"):format(sound) or "the source"
+				expect.fail(
+					("no sound %s played within %.2f s (played: %s)"):format(
+						wanted,
+						waited,
+						#played > 0 and table.concat(played, ", ") or "none"
+					)
+				)
+			end
+			waited = waited + wait()
+		end
+	end
+	local function net(): network.Network
+		if not h.net then
+			expect.fail("the config leaves the real network to the game (network = false), so no requests are logged")
+		end
+		return h.net
+	end
+	function t:requests(): {network.Request}
+		return net().requests
+	end
+	function t:route(key: string, answer: network.Route)
+		net():route(key, answer)
 	end
 	function t:reset()
 		tester.clear("")

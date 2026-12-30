@@ -5,6 +5,7 @@
 -- Covered by the example game's e2e specs (examples/basic/e2e/).
 local files = require("chaperone.files")
 local replay = require("chaperone.replay")
+local takeover = require("chaperone.takeover")
 
 local record capture
 	record Options
@@ -228,8 +229,14 @@ end
 -- (main.lua defines them after `e2e.attach` runs) are the ones recorded. Lines are written once a second of wall
 -- clock, on quitting and before the error screen, so a crash keeps everything up to it.
 function capture.install()
-	local run = love.run
-	love.run = function(): function(): number | string | nil
+	local default_run = love.run
+	-- a love.run main.lua sets after this one is kept, and run in this one's place, so it is still recorded
+	local theirs: function(): any
+	local function run(): function(): number | string | nil
+		local game_run = (theirs() or default_run) as function(): function(): number | string | nil
+		return game_run()
+	end
+	theirs = takeover.field(love as table, "run", function(): function(): number | string | nil
 		love.filesystem.createDirectory("recordings")
 		local path = "recordings/" .. (os.date("%Y%m%d-%H%M%S") as string) .. ".replay"
 		local buffer: {string} = {}
@@ -260,7 +267,7 @@ function capture.install()
 			return errorhandler(msg)
 		end
 		return run()
-	end
+	end)
 end
 
 return capture

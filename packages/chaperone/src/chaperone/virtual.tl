@@ -5,10 +5,13 @@
 -- virtual mouse and touchscreen (chaperone.pointer). Real input is dropped. With `--record`, each
 -- input the game receives is also an event on the recording's timeline. LÖVE glue, covered by the example game's e2e
 -- specs (examples/basic/e2e/).
+local audio = require("chaperone.audio")
 local clock = require("chaperone.clock")
+local events = require("chaperone.events")
 local graphics = require("chaperone.graphics")
 local host = require("chaperone.host")
 local input = require("chaperone.input")
+local network = require("chaperone.network")
 local pointer = require("chaperone.pointer")
 
 local record virtual
@@ -276,8 +279,9 @@ local function install_clocks(h: host.Host)
 	timer.getFPS = function(): number
 		return 1 / dt
 	end
+	-- the frame's dt, as LÖVE's step returns the time since the last: a game's own loop reads it there
 	timer.step = function(): number
-		return dt
+		return h.frame_dt
 	end
 	timer.sleep = function() end
 	local os_ = os as {string: any}
@@ -285,9 +289,95 @@ local function install_clocks(h: host.Host)
 	os_.date = clock.os_date(c, h.real_date)
 end
 
+-- love.event on the game's own queue (chaperone.events): what the game pushes, and its quit, reach it on the next
+-- frame.
+local function install_events(h: host.Host)
+	local ev = love.event as {string: any}
+	for name, f in pairs(events.functions(h.events)) do
+		ev[name] = f
+	end
+end
+
+-- love.audio on a virtual mixer (chaperone.audio): Sources play on the virtual clock, silently, and every sound the
+-- game starts is logged (and on the recording's timeline).
+local function install_audio(h: host.Host)
+	local c = h.clock
+	local mixer = audio.mixer(function(): number
+		return c.mono
+	end, function(what: any): audio.Info
+		local data = what as love.sound.SoundData
+		if type(what) ~= "string" and (what as {string: any}).getSampleRate then
+			-- a SoundData or Decoder knows its own length
+			return {
+				duration = data:getDuration(),
+				rate = data:getSampleRate(),
+				channels = math.floor(data:getChannelCount()),
+			}
+		end
+		local ok, decoder = pcall(love.sound.newDecoder, what as string)
+		if not ok then
+			return {}
+		end
+		local d = decoder as love.sound.Decoder
+		local info: audio.Info = {
+			duration = d:getDuration(),
+			rate = d:getSampleRate(),
+			channels = math.floor(d:getChannelCount()),
+		}
+		d:release()
+		return info
+	end)
+	mixer.on_play = function(p: audio.Play)
+		if h.rec then
+			h.rec:event("sound", { name = audio.describe(p, mixer), looping = p.looping, volume = p.volume })
+		end
+	end
+	h.mixer = mixer
+	local la = love.audio as {string: any}
+	la.newSource = function(what: any, kind?: string): audio.Source
+		return mixer:source(what, kind or "static")
+	end
+	la.newQueueableSource = function(): audio.Source
+		return mixer:source(nil, "queue")
+	end
+	la.play = function(...: any): boolean
+		return mixer:play(...)
+	end
+	la.stop = function(...: any)
+		mixer:stop(...)
+	end
+	la.pause = function(...: any): {audio.Source}
+		return mixer:pause(...)
+	end
+	la.getActiveSourceCount = function(): integer
+		return mixer:active()
+	end
+	la.setVolume = function(v: number)
+		mixer.volume = v
+	end
+	la.getVolume = function(): number
+		return mixer.volume
+	end
+end
+
 -- Puts the virtual world over LÖVE and sets the host's `keyboard`, `pad` and `joystick`.
 function virtual.install(h: host.Host)
 	install_clocks(h)
+	install_events(h)
+	if h.cfg.audio ~= false then
+		install_audio(h)
+	end
+	local routes = h.cfg.network
+	if routes ~= false then
+		local c = h.clock
+		local given: {string: network.Route} = {}
+		if routes is {string: network.Route} then
+			given = routes
+		end
+		h.net = network.install(package.loaded as {string: any}, given, function(): number
+			return c.wall
+		end)
+	end
 
 	local sink = input_sink(h)
 	if h.o.record then
@@ -337,6 +427,15 @@ function virtual.install(h: host.Host)
 			real_set_canvas(h.screen_target)
 		else
 			real_set_canvas(...)
+		end
+	end
+	-- the game's own loop presents each frame it draws: that ends the frame on the screen canvas (chaperone.host)
+	local real_present = h.real_present
+	gfx.present = function()
+		if h.stepping then
+			host.presented(h)
+		else
+			real_present()
 		end
 	end
 	gfx.getCanvas = function(...: any): any...
