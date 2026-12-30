@@ -201,6 +201,70 @@ describe("chaperone's options from a config file and the environment", function(
 		assert.are.equal("no config file at /x", why)
 	end)
 
+	it(
+		"reads the agent and custom agents: a table in the file, JSON on the command line and in the environment",
+		function()
+			local custom = { command = { "cmd", "acp" }, args = { "--x" }, env = { A = "1" }, name = "Cmd", cwd = "/w" }
+			local o = options.parse(
+				{ "agent", "run.json" },
+				env({}),
+				file({ agent = "cmd", agents = { cmd = custom }, agents_file = "agents.json" })
+			)
+			assert.are.same({ "cmd", { cmd = custom }, "/repo/agents.json" }, { o.agent, o.agents, o.agents_file })
+			o = options.parse(
+				{ "agent", "run.json", "--agent", "claude-acp", "--agents", '{"mine": {"command": "mine"}}' },
+				env({
+					CHAPERONE_AGENTS_FILE = "a.json",
+				})
+			)
+			assert.are.same(
+				{ "claude-acp", { mine = { command = "mine" } }, "a.json" },
+				{ o.agent, o.agents, o.agents_file }
+			)
+			o = options.parse({ "agent", "run.json" }, env({
+				CHAPERONE_AGENT = "pnpm exec claude-agent-acp",
+				CHAPERONE_AGENTS = '{"d": {"distribution": {"npx": {"package": "x"}}}}',
+			}))
+			assert.are.equal("pnpm exec claude-agent-acp", o.agent)
+			assert.are.same({ npx = { package = "x" } }, o.agents.d.distribution)
+		end
+	)
+
+	it("says what is wrong with a custom agent", function()
+		local F = "/repo/chaperone.config.lua: agents"
+		local shape = "a table of custom agents, { id = { command = ... } }"
+		local cases: {{string: any}: string} = {
+			[{ agents = "cmd" }] = F .. ' takes ' .. shape .. ', not "cmd"',
+			[{ agents = { "cmd" } }] = F .. " takes " .. shape .. ", not a table",
+			[{ agents = { a = "cmd" } }] = F .. " takes " .. shape .. ", not a table",
+			[{ agents = { a = {} } }] = F .. ': the agent "a" needs a command, a string or a list of strings',
+			[{ agents = { a = { command = { 1 } } } }] = F
+				.. ': the agent "a" needs a command, a string or a list of strings',
+			[{ agents = { a = { command = 7 } } }] = F
+				.. ': the agent "a" needs a command, a string or a list of strings',
+		}
+		local extras = "takes a list of args, a table of env strings, a name and a cwd"
+		for _, bad in ipairs({
+			{ args = "x" } as {string: any},
+			{ env = { 1 } },
+			{ env = "A=1" },
+			{ name = 1 },
+			{ cwd = false },
+		}) do
+			bad.command = "cmd"
+			cases[{ agents = { a = bad } }] = F .. ': the agent "a" ' .. extras
+		end
+		for values, why in pairs(cases) do
+			local o, err = options.parse({ "agent", "run.json" }, env({}), file(values))
+			assert.is_nil(o)
+			assert.are.equal(why, err)
+		end
+		local _, err = options.parse({ "agent", "run.json" }, env({ CHAPERONE_AGENTS = "{nope" }))
+		assert.are.equal('CHAPERONE_AGENTS takes a JSON object of custom agents, not "{nope"', err)
+		_, err = options.parse({ "agent", "run.json", "--agents", "[1]" }, env({}))
+		assert.are.equal("--agents takes " .. shape .. ", not a table", err)
+	end)
+
 	it("takes the file's spec names for run only", function()
 		local o = options.parse({ "replay", "a.rec" }, env({ CHAPERONE_ONLY = "menu" }), file({ only = { "boot" } }))
 		assert.are.same({ "a.rec" }, o.files)

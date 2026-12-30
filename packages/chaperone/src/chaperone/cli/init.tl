@@ -1,12 +1,14 @@
 -- The chaperone runner, `chaperone run`: runs each spec file of a LÖVE game in its own `love` process (several at once,
 -- longest first, each worker with its own save folder), prints each file's output as it finishes, merges the reports
 -- into <out>/report.json and fails when anything failed. Also `chaperone replay` (a recording of real play as one
--- test) and `chaperone agent` (an outside process plays the game over stdin and stdout).
+-- test) and `chaperone agent` (an outside process plays the game over stdin and stdout, or with --agent an ACP agent
+-- chaperone hosts: chaperone.cli.agent_host).
 --
 -- Each process is `love <game> --e2e <spec module> …` (chaperone.args reads the rest). The game finds chaperone, its
 -- specs and its config through LUA_PATH, which the runner sets: LÖVE's own loader looks in the game folder first and
 -- then on package.path, so nothing of chaperone needs to be inside the game. A game whose build leaves chaperone out
 -- (`pcall(require, "chaperone")` in main.lua finds nothing) runs as it always does.
+local agent_host = require("chaperone.cli.agent_host")
 local config_file = require("chaperone.cli.config_file")
 local json = require("chaperone.json")
 local merge = require("chaperone.cli.merge")
@@ -29,9 +31,15 @@ local record cli
 	-- The first file `path` (package.path's form) has for module `name`, or nil: package.searchpath, which Lua 5.1
 	-- lacks.
 	search: function(name: string, path: string): string
+	-- Loads lua-acp-client for an --agent run (agent_host.load), so a spec can stand in for a machine without it.
+	load_acp: function(): agent_host.Acp, string
 end
 
 cli.VERSION = "scm"
+
+function cli.load_acp(): agent_host.Acp, string
+	return agent_host.load()
+end
 
 -- How often a running process is looked at, in seconds.
 local POLL = 0.1
@@ -304,6 +312,40 @@ local function run_specs(sys: cli.System, o: options.Options): integer
 	return m.ok and 0 or 1
 end
 
+-- `chaperone agent <run.json> --agent <agent>`: resolves the agent before the game starts, says what will run (or how
+-- to install it, when it isn't installed) and plays the run with it.
+local function host_agent(sys: cli.System, o: options.Options, s: Setup, env: {string: string}, argv: {string}): integer
+	if sys.windows then
+		sys.print("chaperone: --agent runs need macOS or Linux; lua-acp-client doesn't run on Windows")
+		return 2
+	end
+	local a, why = cli.load_acp()
+	if not a then
+		sys.print("chaperone: " .. why)
+		return 2
+	end
+	local run: agent_host.Run = {
+		agent = o.agent,
+		agents = o.agents,
+		agents_file = o.agents_file and absolute(sys, o.agents_file),
+		argv = argv,
+		env = env,
+		game = s.game,
+		cwd = sys.cwd(),
+		stall = o.stall,
+		wall = o.wall,
+		version = cli.VERSION,
+		print = sys.print,
+	}
+	local launch, err = agent_host.resolve(a, run)
+	if not launch then
+		sys.print(("chaperone: cannot start the agent %s.\n%s\nchaperone never installs agents."):format(o.agent, err))
+		return 2
+	end
+	sys.print("chaperone: the agent is " .. agent_host.describe(launch))
+	return agent_host.play(a, launch, run)
+end
+
 -- `chaperone replay <file>` and `chaperone agent <run.json>`: one process in the foreground.
 local function run_one(sys: cli.System, o: options.Options): integer
 	local s, err = setup(sys, o)
@@ -330,7 +372,11 @@ local function run_one(sys: cli.System, o: options.Options): integer
 		args[#args + 1] = "--record"
 		args[#args + 1] = out .. "/record"
 	end
-	return sys.run(env_for(o, s.lua_path, false), love_argv(sys, o, args))
+	local env = env_for(o, s.lua_path, false)
+	if o.command == "agent" and o.agent then
+		return host_agent(sys, o, s, env, love_argv(sys, o, args))
+	end
+	return sys.run(env, love_argv(sys, o, args))
 end
 
 -- Runs the command line `argv`; returns the exit code (0 passed, 1 failed, 2 a usage or setup error).

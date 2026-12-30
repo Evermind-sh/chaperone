@@ -3,6 +3,8 @@
 -- Every option is set in one of three places, from one table (OPTIONS): the project's chaperone.config.lua (its
 -- snake_case key), the command line (its flag) and the environment (CHAPERONE_<KEY>). Each wins over the one before
 -- it, and all of them over the defaults.
+local json = require("chaperone.json")
+
 local record options
 	USAGE: string
 
@@ -22,6 +24,8 @@ local record options
 		"number"
 		"boolean"
 		"list"
+		-- Custom ACP agents by id: a table in the file, a JSON object on the command line and in the environment.
+		"agents"
 	end
 
 	record Option
@@ -75,6 +79,12 @@ local record options
 		wall: number
 		-- The chaperone.config.lua that was read, or nil.
 		config_file: string
+		-- `agent`'s ACP agent: a registry id, a custom agent's id or a command line (chaperone.cli.agent_host).
+		agent: string
+		-- Custom agents by id, as lua-acp-client takes them ({ command, args, env, name, cwd }).
+		agents: {string: {string: any}}
+		-- A JSON file of custom agents, { "agents": { "<id>": { "command": ... } } }.
+		agents_file: string
 	end
 
 	-- Reads the project's config file: the one at `path` (from the command line or the environment), or when that is
@@ -127,6 +137,16 @@ options.OPTIONS = {
 	option("love", "string", "<command>", "The LÖVE executable (default love)", { path = true }),
 	option("stall", "number", "<seconds>", "Kill a spec process that steps no frame for this long (default 600)"),
 	option("wall", "number", "<seconds>", "Kill a spec process that runs this long in all (default 7200)"),
+	option(
+		"agent",
+		"string",
+		"<agent>",
+		"With agent: the ACP agent that plays, a registry id, a custom id or a command"
+	),
+	option("agents", "agents", "<json>", "Custom ACP agents by id, { id = { command = ... } } (JSON outside the file)"),
+	option("agents_file", "string", "<path>", "A JSON file of custom ACP agents, { \"agents\": { ... } }", {
+		path = true,
+	}),
 	option("config_file", "string", "<path>", "Read this file instead of chaperone.config.lua", { no_file = true }),
 	option("no_config_file", "boolean", "", "Read no chaperone.config.lua", { no_file = true }),
 }
@@ -147,7 +167,8 @@ local function usage(): string
 		"Commands:",
 		"  run [spec ...]         Run the game's e2e specs (every *_e2e.lua in the specs folder, or the named ones)",
 		"  replay <file>          Replay a recording of real play (CHAPERONE_RECORD=1) as one test",
-		"  agent <run.json>       Let an outside process play the game over stdin and stdout",
+		"  agent <run.json>       Let an outside process play the game over stdin and stdout, or with --agent an ACP",
+		"                         agent (Claude Code, Codex, Gemini CLI...) through chaperone's MCP tools",
 		"  help, version",
 		"",
 		"Options (command line, then chaperone.config.lua key and environment variable):",
@@ -212,6 +233,68 @@ local function absolute(path: string): boolean
 	return path:sub(1, 1) == "/" or path:sub(1, 1) == "\\" or path:match("^%a:[/\\]") ~= nil
 end
 
+local function strings(v: any): boolean
+	if not v is table then
+		return false
+	end
+	for k, item in pairs(v as {any: any}) do
+		if not (k is number and item is string) then
+			return false
+		end
+	end
+	return true
+end
+
+local function string_map(v: any): boolean
+	if not v is table then
+		return false
+	end
+	for k, item in pairs(v as {any: any}) do
+		if not (k is string and item is string) then
+			return false
+		end
+	end
+	return true
+end
+
+-- Custom agents by id, each lua-acp-client's custom entry: `command` (a string or a list of strings, or instead a
+-- registry-style `distribution`), and optional `args`, `env`, `name` and `cwd`. JSON text on the command line and in
+-- the environment. Nil and why not.
+local function agents(what: string, v: any, place: Place): {string: {string: any}}, string
+	local shape = "a table of custom agents, { id = { command = ... } }"
+	if v is string and place ~= "file" then
+		local ok, decoded = pcall(json.decode, v)
+		if not ok then
+			return nil, ("%s takes a JSON object of custom agents, not %s"):format(what, show(v))
+		end
+		v = decoded
+	end
+	if not v is table then
+		return nil, ("%s takes %s, not %s"):format(what, shape, show(v))
+	end
+	for id, entry in pairs(v as {any: any}) do
+		if not id is string or not entry is table then
+			return nil, ("%s takes %s, not %s"):format(what, shape, show(v))
+		end
+		local e = entry as {string: any}
+		local command = e.command
+		local command_ok = command is string or strings(command) or (command == nil and type(e.distribution) == "table")
+		if not command_ok then
+			return nil, ("%s: the agent %q needs a command, a string or a list of strings"):format(what, id)
+		end
+		if not (e.args == nil or strings(e.args))
+			or not (e.env == nil or string_map(e.env))
+			or not (e.name == nil or type(e.name) == "string")
+			or not (e.cwd == nil or type(e.cwd) == "string") then
+			return nil, ("%s: the agent %q takes a list of args, a table of env strings, a name and a cwd"):format(
+				what,
+				id
+			)
+		end
+	end
+	return v as {string: {string: any}}
+end
+
 -- `v` (a word from the command line or the environment, or anything from the file) as `o`'s kind, or nil and why not.
 local function check(o: O, v: any, place: Place, file?: string): any, string
 	local what = name(o, place, file)
@@ -240,6 +323,8 @@ local function check(o: O, v: any, place: Place, file?: string): any, string
 			place == "env" and "1, 0, true or false" or "true or false",
 			show(v)
 		)
+	elseif kind == "agents" then
+		return agents(what, v, place)
 	end
 	-- a list
 	local list: {string} = {}
@@ -410,6 +495,9 @@ function options.parse(argv: {string}, env: (function(string): string), read?: o
 	o.record = get("record") == true
 	o.record_frames = get("record_frames") == true
 	o.skip_draw = get("skip_draw") == true
+	o.agent = get("agent") as string
+	o.agents = get("agents") as {string: {string: any}}
+	o.agents_file = get("agents_file") as string
 	if o.workers and o.workers < 1 then
 		return nil, where("workers") .. " takes 1 or more"
 	end

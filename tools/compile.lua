@@ -7,7 +7,8 @@
 -- type-checks and writes nothing.
 --
 -- Modules resolve from types/ (global environments and declarations) and from each package's src/ folder, so
--- `require("chaperone.host")` finds packages/chaperone/src/chaperone/host.tl.
+-- `require("chaperone.host")` finds packages/chaperone/src/chaperone/host.tl; and from lua_modules/, for the rocks
+-- chaperone depends on (lua-acp-client), whose Teal sources are installed beside their Lua.
 if jit then
 	-- tl's own code makes LuaJIT record traces it throws away; type-checking is several times faster without the JIT
 	jit.off()
@@ -69,7 +70,8 @@ for _, a in ipairs(arg) do
 end
 assert(#roots > 0, "usage: luajit tools/compile.lua [--check] <folder>...")
 
-local search = { "types/?.lua" }
+-- and lua-acp-client's Teal sources, which setup.sh installs into lua_modules/ beside its Lua
+local search = { "types/?.lua", "lua_modules/share/lua/5.1/?.lua", "lua_modules/share/lua/5.1/?/init.lua" }
 local p = assert(io.popen("ls -d packages/*/src 2>/dev/null"))
 for dir in p:lines() do
 	search[#search + 1] = dir .. "/?.lua"
