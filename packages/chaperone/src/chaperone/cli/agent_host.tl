@@ -46,6 +46,23 @@ end
 agent_host.POLL_MS = 50
 agent_host.SERVER = "chaperone"
 
+-- The tools the MCP server gives the agent.
+local TOOLS: {string: boolean} = { observe = true, act = true, shoot = true, ask = true, schema = true }
+
+-- Whether a permission request's title names one of chaperone's own tools, and nothing else. Agents title an MCP call
+-- as the server and tool joined by punctuation ("mcp__chaperone__act", "chaperone/act", "Tool: chaperone.act") or as
+-- the tool with the server after it ("act (chaperone)"). The whole title must be that: a request that only mentions
+-- chaperone, such as "Edit chaperone.config.lua" or a shell command run in a chaperone folder, is not one of its tools.
+function agent_host.own_tool(title: string): boolean
+	local t = title:gsub("^[%s`]+", ""):gsub("[%s`]+$", "")
+	local prefix, tool = t:match("^(.-)" .. agent_host.SERVER .. "[_/%.:%s]+(%a+)$")
+	if prefix and (prefix:match("^[%w_]*$") or prefix:match("^Tool:%s*$")) then
+		return TOOLS[tool] == true
+	end
+	tool = t:match("^(%a+)%s*%(" .. agent_host.SERVER .. "%)$")
+	return tool ~= nil and TOOLS[tool] == true
+end
+
 -- lua-acp-client, or nil and why it can't be loaded (it needs LuaJIT). `load` is `require` unless a spec gives one.
 function agent_host.load(loader?: function(string): any): acp, string
 	local ok, loaded = pcall(loader or require, "acp")
@@ -298,7 +315,7 @@ function agent_host.play(a: acp, launch: acp.registry.Launch, r: agent_host.Run)
 		-- commands) is refused: it is here to play the game
 		on_permission = function(request: acp.client.PermissionRequest): any
 			local title = tostring(request.tool_call.title or "")
-			if title:find(agent_host.SERVER, 1, true) then
+			if agent_host.own_tool(title) then
 				return request:option("allow_once")
 			end
 			r.print("chaperone: refused the agent's request to " .. title)

@@ -222,6 +222,32 @@ describe("an agent run with an ACP agent", function()
 end)
 
 describe("the agent host", function()
+	it("allows only its own tools, however the agent titles them", function()
+		for _, title in ipairs({
+			"mcp__chaperone__act",
+			"`mcp__chaperone__observe`",
+			"chaperone/shoot",
+			"chaperone.ask",
+			"chaperone: schema",
+			"Tool: chaperone/act",
+			"act (chaperone)",
+		}) do
+			assert.is_true(agent_host.own_tool(title), title)
+		end
+		for _, title in ipairs({
+			"Edit chaperone.config.lua",
+			"Write a file",
+			"rm -rf chaperone/act",
+			"Run chaperone act",
+			"mcp__chaperone__dance",
+			"mcp__other__act",
+			"dance (chaperone)",
+			"",
+		}) do
+			assert.is_false(agent_host.own_tool(title), title)
+		end
+	end)
+
 	it("says what will run", function()
 		assert.are.equal("Claude Agent (claude-acp): claude-agent-acp", agent_host.describe({
 			id = "claude-acp",
