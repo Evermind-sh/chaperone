@@ -31,18 +31,6 @@ return chaperone.file(function(s)
 end)
 ```
 
-- [Install](#install)
-- [Set up a game](#set-up-a-game)
-- [Write specs](#write-specs): [time](#time), [input](#input), [state and saves](#state-and-saves),
-  [expectations](#expectations), [screenshots](#screenshots), [hooks](#tests-and-hooks),
-  [config and fixtures](#project-config-and-fixtures), [timed and measured runs](#timed-and-measured-runs)
-- [Run specs](#run-specs)
-- [Recordings](#recordings)
-- [Record and replay real play](#record-and-replay-real-play)
-- [Agent mode](#agent-mode)
-- [Environment variables](#environment-variables)
-- [Limits](#limits)
-
 ## Contents
 
 - [Install](#install)
