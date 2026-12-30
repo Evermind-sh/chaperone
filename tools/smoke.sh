@@ -33,7 +33,14 @@ test -f "$scratch/tree/share/lua/5.1/chaperone/init.tl" || {
 for example in basic nectar-drift; do
   cp -R "examples/$example" "$scratch/$example"
   rm -rf "$scratch/$example/node_modules" "$scratch/$example/project.json" "$scratch/$example/package.json"
-  (cd "$scratch" && LUA_PATH= "$scratch/tree/bin/chaperone" run --game "$example" --out "$scratch/out-$example")
-  grep -q '"ok":true' "$scratch/out-$example/report.json"
+  if [ -f "$scratch/$example/chaperone.config.lua" ]; then
+    # from a folder below the config file, with no options: it is found, and its paths are from its own folder
+    (cd "$scratch/$example/e2e" && LUA_PATH= "$scratch/tree/bin/chaperone" run)
+    report="$scratch/$example/.chaperone/report.json"
+  else
+    (cd "$scratch" && LUA_PATH= "$scratch/tree/bin/chaperone" run --game "$example" --out "$scratch/out-$example")
+    report="$scratch/out-$example/report.json"
+  fi
+  grep -q '"ok":true' "$report"
 done
 echo "smoke: the installed rock ran the examples' specs"

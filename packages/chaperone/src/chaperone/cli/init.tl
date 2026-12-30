@@ -7,6 +7,7 @@
 -- specs and its config through LUA_PATH, which the runner sets: LÖVE's own loader looks in the game folder first and
 -- then on package.path, so nothing of chaperone needs to be inside the game. A game whose build leaves chaperone out
 -- (`pcall(require, "chaperone")` in main.lua finds nothing) runs as it always does.
+local config_file = require("chaperone.cli.config_file")
 local json = require("chaperone.json")
 local merge = require("chaperone.cli.merge")
 local options = require("chaperone.cli.options")
@@ -335,9 +336,16 @@ end
 -- Runs the command line `argv`; returns the exit code (0 passed, 1 failed, 2 a usage or setup error).
 function cli.main(argv: {string}, sys?: cli.System): integer
 	sys = sys or cli.system()
-	local o, err = options.parse(argv, sys.getenv)
+	local o, err = options.parse(argv, sys.getenv, function(path: string): {string: any}, string, string
+		local file = path and absolute(sys, path) or config_file.find(absolute(sys, "."), sys.exists)
+		if not file then
+			return nil, nil, nil
+		end
+		local values, why = config_file.read(file)
+		return values, file, why
+	end)
 	if not o then
-		sys.print("chaperone: " .. err .. "\n\n" .. options.USAGE)
+		sys.print("chaperone: " .. err .. "\n`chaperone help` lists the options.")
 		return 2
 	elseif o.command == "help" then
 		sys.print(options.USAGE)
