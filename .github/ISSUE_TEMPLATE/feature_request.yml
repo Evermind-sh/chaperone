@@ -1,0 +1,18 @@
+name: Feature request
+description: Suggest a new matcher, option or capability
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What you are trying to test or do, and what gets in the way today.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: What you would like chaperone to do. Include the spec or command you would like to write.
+    validations:
+      required: true

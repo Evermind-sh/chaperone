@@ -1,0 +1,600 @@
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="brand/logo-dark.svg">
+    <img alt="chaperone" src="brand/logo-light.svg" width="320">
+  </picture>
+</p>
+
+# chaperone
+
+End-to-end tests for [LÖVE](https://love2d.org) games, in the style of Playwright. A spec drives the real game inside
+LÖVE: it steps frames at a fixed `dt`, sets the clock, presses keys and gamepad buttons, reads game state and compares
+screenshots. The `chaperone` command runs spec files in parallel, each in its own `love` process. chaperone can also
+measure frame times, record videos, replay real play and let another program play the game. It is written in
+[Teal](https://teal-language.org) and installed as plain Lua.
+
+```lua
+-- e2e/player_e2e.lua
+local chaperone = require("chaperone")
+
+return chaperone.file(function(s)
+	s:before_each(function(t)
+		t:reset() -- empty save folder, then love.load: a fresh install
+	end)
+
+	s:test("walks right while the key is held", function(t)
+		local player = t:get("player")
+		t.keyboard:hold("right", 0.5)
+		t:expect(player.x):to_be_close_to(160, 0.01)
+		t:screenshot("walked")
+	end)
+end)
+```
+
+- [Install](#install)
+- [Set up a game](#set-up-a-game)
+- [Write specs](#write-specs): [time](#time), [input](#input), [state and saves](#state-and-saves),
+  [expectations](#expectations), [screenshots](#screenshots), [hooks](#tests-and-hooks),
+  [config and fixtures](#project-config-and-fixtures), [timed and measured runs](#timed-and-measured-runs)
+- [Run specs](#run-specs)
+- [Recordings](#recordings)
+- [Record and replay real play](#record-and-replay-real-play)
+- [Agent mode](#agent-mode)
+- [Environment variables](#environment-variables)
+- [Limits](#limits)
+
+## Install
+
+```sh
+luarocks install chaperone
+```
+
+You need:
+
+- macOS or Linux.
+- LÖVE 11.5. The runner starts `love` from your `PATH`; name another executable with `--love` or `CHAPERONE_LOVE` (on
+  macOS, `/Applications/love.app/Contents/MacOS/love`).
+- LuaJIT, which LÖVE runs on. Install the rock for it (Lua 5.1): `luarocks --lua-version 5.1 install chaperone` if your
+  LuaRocks defaults to another version.
+- ffmpeg on your `PATH`, only for `--record`.
+
+## Set up a game
+
+In `main.lua`, attach chaperone before anything else runs:
+
+```lua
+local found, chaperone = pcall(require, "chaperone")
+if found then
+	chaperone.attach(arg)
+end
+```
+
+In `conf.lua`, let it keep the window out of sight during a run:
+
+```lua
+function love.conf(t)
+	t.identity = "my-game"
+	local found, chaperone = pcall(require, "chaperone")
+	if found then
+		chaperone.window(arg, t.window)
+	end
+end
+```
+
+The runner puts chaperone on `LUA_PATH` for the `love` processes it starts, so nothing has to be copied into the game.
+Without it the `pcall` fails and the game runs as usual, so a release build neither loads nor ships any of chaperone.
+
+Then expose what specs should reach:
+
+```lua
+local player = {}
+if found then
+	chaperone.expose("player", player)
+end
+```
+
+Put specs in `e2e/`, in files named `*_e2e.lua`, and run them from the game's folder:
+
+```sh
+chaperone run --update-snapshots # the first time, to record the golden screenshots
+chaperone run
+```
+
+Commit the goldens (`e2e/__snapshots__/`) and ignore `.chaperone/`, where the output goes.
+[examples/basic](examples/basic) is a complete game with specs.
+
+If you write specs in Teal, compile them to Lua first; the runner only looks for `.lua` files.
+
+A game can ask which kind of run it is in:
+
+| Function                | True when                                                                      |
+| ----------------------- | ------------------------------------------------------------------------------ |
+| `chaperone.running()`   | chaperone drives the game: a spec, a replay or an agent run                    |
+| `chaperone.scripted()`  | the same, except in a replay, which must take the path the recorded play took  |
+| `chaperone.measuring()` | the run measures frame times with `--perf` ([below](#timed-and-measured-runs)) |
+
+## Write specs
+
+A spec file returns `chaperone.file(function(s) ... end)`. `s` registers tests and hooks, and each one receives `t`,
+which drives the game. Everything is synchronous: `t` steps frames when you ask it to, and the game stands still in
+between. A second argument to `chaperone.file`, a list of strings, is passed to the game's first `love.load`.
+
+[context.tl](packages/chaperone/src/chaperone/context.tl) declares every method of `t`.
+
+### Time
+
+Each frame calls `love.update(dt)` and `love.draw()` with the same `dt`, 1/60 s unless the config sets another.
+
+| Call                                 | What it does                                                              |
+| ------------------------------------ | ------------------------------------------------------------------------- |
+| `t:frames(n)`                        | Steps `n` frames                                                          |
+| `t:advance(seconds)`                 | Steps the frames that cover `seconds` of game time                        |
+| `t:wait_for(ready, timeout?, what?)` | Steps until `ready()` is true; fails after `timeout` game seconds         |
+| `t:step(dt, wall?)`                  | Steps one frame of `dt` seconds, optionally setting the wall clock        |
+| `t.clock:set(when)`                  | Sets the wall clock: seconds since the epoch, or a date table read as UTC |
+| `t.clock:advance(seconds)`           | Moves the wall clock forward without stepping frames                      |
+| `t.clock.wall`, `t.clock.mono`       | The wall clock, and the seconds of game time since the run started        |
+| `t.dt`                               | Seconds of game time per frame                                            |
+
+`love.timer`, `os.time` and `os.date` read these virtual clocks, so a spec can cross midnight or skip a week at once.
+The clocks are always UTC, whatever `TZ` says. The wall clock starts at 2026-01-01 12:00 UTC unless the config or
+`--clock` says otherwise.
+
+### Input
+
+Input goes through the game's own callbacks (`love.keypressed`, `love.gamepadpressed` and so on), and
+`love.keyboard.isDown` and `love.joystick.getJoysticks()` report it. Real keys and gamepads are ignored.
+
+| `t.keyboard`          | `t.gamepad`              | What it does                                                      |
+| --------------------- | ------------------------ | ----------------------------------------------------------------- |
+| `:down(key)`          | `:down(button)`          | Presses and keeps holding; `down` on a held key is a key repeat   |
+| `:up(key)`            | `:up(button)`            | Releases                                                          |
+| `:press(key)`         | `:press(button)`         | Holds for one frame                                               |
+| `:hold(key, seconds)` | `:hold(button, seconds)` | Holds for `seconds` of game time                                  |
+| `:is_down(...)`       | `:is_down(...)`          | Whether any of them is held                                       |
+| `:release_all()`      | `:release_all()`         | Releases everything held                                          |
+| `:type(text)`         |                          | Sends `love.textinput` for each character, a frame after each     |
+| `:input(text)`        |                          | Sends all of `text` as one `love.textinput`                       |
+|                       | `:axis(name, value)`     | Sets an axis (`leftx`, `triggerleft`, ...) to -1..1 until changed |
+|                       | `:get_axis(name)`        | Reads an axis                                                     |
+
+`t:focus(focused)` tells the game its window gained or lost focus.
+
+### State and saves
+
+Each worker process has its own save folder, emptied when the run starts, so a run never touches your real saves.
+
+| Call                           | What it does                                                            |
+| ------------------------------ | ----------------------------------------------------------------------- |
+| `t:get(name)`                  | What the game passed to `chaperone.expose(name, value)`                 |
+| `t:reload(seed?, args?)`       | Runs `love.load(args)` again, seeding `love.math` and `math.random`     |
+| `t:reset()`                    | Empties the save folder, then reloads: a fresh install                  |
+| `t:clear()`                    | Empties the save folder without reloading                               |
+| `t:write_save(path, contents)` | Writes a file into the save folder                                      |
+| `t:read_save(path)`            | Reads one, or returns nil                                               |
+| `t:save_dir()`                 | The save folder's absolute path                                         |
+| `t.store`                      | A table shared by the hooks and tests of one spec process               |
+| `t.info`, `t.worker`           | The running test's `path` and `title`, and this process's worker number |
+
+`love.load` has to reset all of the game's state for `t:reload` and `t:reset` to give a clean start. To test closing and
+reopening the game, call `love.quit()` and then `t:reload()`.
+
+### Expectations
+
+`t:expect(value)` checks once. `t:poll(read, timeout?)` calls `read()` again after every frame until the check passes,
+and fails after `timeout` game seconds (5 by default).
+
+```lua
+t:expect(game.score):to_be(3)
+t:expect(game.name).never:to_match("^%s*$")
+t:poll(function() return game.screen end):to_be("shop")
+```
+
+| Matcher                            | Passes when the value                                              |
+| ---------------------------------- | ------------------------------------------------------------------ |
+| `:to_be(x)`                        | is `x` (`==`)                                                      |
+| `:to_equal(x)`                     | equals `x`, comparing tables key by key                            |
+| `:to_be_truthy()`, `:to_be_nil()`  | is neither nil nor false; is nil                                   |
+| `:to_be_close_to(n, within?)`      | is within `within` of `n` (1e-6 by default)                        |
+| `:to_be_greater_than(n)`           | is a number above `n`                                              |
+| `:to_be_less_than(n)`              | is a number below `n`                                              |
+| `:to_match(pattern)`               | is a string that matches the Lua pattern                           |
+| `:to_contain(item)`                | is a string containing `item`, or a table with a value equal to it |
+| `:to_satisfy(check, description?)` | makes `check(value)` return true                                   |
+
+`.never` before a matcher negates it.
+
+### Screenshots
+
+`t:screenshot(name, opts?)` compares the screen with the golden `<specs>/__snapshots__/<spec>/<name>.png`. The game
+draws into an offscreen canvas the size of its window, so screenshots don't depend on the window being visible.
+
+- `opts.threshold`: how far a channel may differ (0 to 1) and still match. The default, 2/255, absorbs the rounding
+  differences between GPUs; 0 asks for an exact match.
+- `opts.max_diff_pixels`: how many pixels may differ, 0 by default.
+
+A mismatch fails the test and leaves `-actual.png` and `-diff.png` files in the output folder, the differing pixels in
+magenta. A missing golden also fails; record it with `--update-snapshots`.
+
+### Tests and hooks
+
+| Call                                        | What it does                                                          |
+| ------------------------------------------- | --------------------------------------------------------------------- |
+| `s:test(title, body)`                       | Registers a test                                                      |
+| `s:skip(title, body)`                       | Registers one that doesn't run and is reported as skipped             |
+| `s:only(title, body)`                       | While a file has any, its other tests are skipped                     |
+| `s:describe(title, function(s) ... end)`    | Groups tests; groups nest and have their own hooks                    |
+| `s:before_all(hook)`, `s:after_all(hook)`   | Run once around the group's tests                                     |
+| `s:before_each(hook)`, `s:after_each(hook)` | Run around each test, outer groups' first before it and last after it |
+
+After hooks run even when the test failed. A failing `before_all` fails every test in its group.
+
+Keep the tests of a file independent of each other: the runner may split a long file across processes, and each one
+runs `before_all` for its own share.
+
+### Project config and fixtures
+
+`e2e/config.lua` is optional and applies to every spec file. Every field is optional too.
+
+```lua
+local chaperone = require("chaperone")
+
+return chaperone.config({
+	clock = { year = 2026, month = 3, day = 14, hour = 9 },
+	seed = 42,
+	fixtures = {
+		saved_game = function(t)
+			t:write_save("save.txt", "3")
+			t:reload()
+			return t:get("game"), function() end -- the value, and an optional cleanup
+		end,
+	},
+})
+```
+
+| Field                       | What it is                                                                      |
+| --------------------------- | ------------------------------------------------------------------------------- |
+| `setup`, `teardown`         | Hooks run once per process: before the first load, and after all tests          |
+| `before_each`, `after_each` | Hooks around every test of every file, outside the file's own                   |
+| `fixtures`                  | Values a test gets with `t:use(name)`, built on first use, cleaned up after it  |
+| `load`                      | Whether to call `love.load` before the first test (default true)                |
+| `dt`                        | Seconds of game time per frame (default 1/60)                                   |
+| `timeout`                   | Default `t:poll` and `t:wait_for` timeout in game seconds (default 5)           |
+| `clock`                     | The wall clock's start: seconds since the epoch, or a date table read as UTC    |
+| `seed`                      | The random seed `t:reload` uses (default 1)                                     |
+| `identity`                  | `function(base, worker)` returning the save identity, different for each worker |
+| `marks`                     | The game's [UI marks](#ui-marks) module                                         |
+
+`--seed`, `--clock` and `--timeout` override the config.
+
+### Timed and measured runs
+
+These use the machine's real clock, so their numbers depend on the hardware.
+
+**`t:timed(label, probe, body)`** times every frame `body` steps, for a load or a transition. `probe()` is called after
+each frame and says what is on screen: return `"loading"` while a loading screen is up. The result separates frames
+under a loading screen (`covered`, `covered_frames`, `covered_ms`) from the slowest frame that isn't (`max`, in
+milliseconds, and `at`, its number): the hitch a player sees.
+
+```lua
+local load = t:timed("open level", function()
+	return game.loading and "loading" or "playing"
+end, function()
+	t.keyboard:press("return")
+	t:wait_for(function() return not game.loading end)
+end)
+t:expect(load.max):to_be_less_than(50)
+```
+
+**`t:measure(label, opts?)`** runs frames of the current scene and times their parts: update, draw, present and the
+rest, each with mean, p50, p95, p99 and max. It also counts dropped frames, draw calls, canvas and shader switches and
+kilobytes allocated per frame. It returns a list of results.
+
+| Option       | What it is                                                                                      |
+| ------------ | ----------------------------------------------------------------------------------------------- |
+| `warmup`     | Frames to run first, not measured (default 30; at most 5 in a short run)                        |
+| `counters`   | A function returning numbers of the game's own, written to the report                           |
+| `operations` | `{ [name] = { object = module, method = "fn" } }`: functions to time, which return nothing      |
+| `offscreen`  | A function returning the draw calls made into the game's own canvases so far, to leave them out |
+
+A game with its own main loop can `chaperone.expose("frame", function(dt) ... end)`, one step of that loop, to have it
+measured instead of LÖVE's default loop.
+
+Under `chaperone run` a measured run is short: 15 frames with vsync off, enough to check draw calls. For real frame
+times, start one spec yourself with `--perf <seconds>`, which measures that long with vsync on and then off:
+
+```sh
+eval "$(luarocks --lua-version 5.1 path)" # puts chaperone on LUA_PATH
+love . --e2e e2e.timing_e2e --perf 10 --out "$PWD/.chaperone/perf-run"
+```
+
+Results are printed and written as JSON to `loads/` and `perf/` in the output folder. Two variables add detail:
+
+- `CHAPERONE_PROFILE=<ms>` samples with LuaJIT's profiler and reports where the updates slower than `<ms>` milliseconds
+  spent their time (whole frames, in `t:timed`), into `profile/`.
+- `CHAPERONE_ALLOC=1` counts the bytes each source line allocates during `t:measure`, into `alloc/`.
+
+Both slow the game down, so don't judge frame times from those runs.
+
+## Run specs
+
+```sh
+chaperone run                              # every spec
+chaperone run player shop_e2e              # some of them; _e2e may be left off
+chaperone run --grep "walks right"         # tests whose full title contains this
+chaperone run --headed --workers 1         # watch
+xvfb-run -a chaperone run                  # Linux without a display, as in CI
+```
+
+| Option                | What it does                                                                    |
+| --------------------- | ------------------------------------------------------------------------------- |
+| `--game <dir>`        | The game folder `love` runs (default `.`)                                       |
+| `--specs <dir>`       | The compiled specs (default `<game>/e2e`); its name must be a Lua module name   |
+| `--snapshots <dir>`   | The goldens, one folder per spec file (default `<specs>/__snapshots__`)         |
+| `--out <dir>`         | Reports, failed screenshots and recordings (default `.chaperone`)               |
+| `--grep <text>`       | Only tests whose full title (`group › test`) contains this plain text           |
+| `--update-snapshots`  | Write screenshots as the new goldens                                            |
+| `--save-screenshots`  | Keep each screenshot in the output folder and compare none                      |
+| `--headed`            | Show the window                                                                 |
+| `--workers <n>`       | Processes at once (default: the free cores, at least 2)                         |
+| `--record`            | Record each test's video and timeline                                           |
+| `--record-frames`     | With `run --record`, a PNG sequence per test instead of an MP4                  |
+| `--skip-draw`         | Draw only the frames a test screenshots; ignored with `--headed` and `--record` |
+| `--config <module>`   | The config module (default: `config` in the specs folder, when it exists)       |
+| `--seed <n>`          | The random seed                                                                 |
+| `--clock <seconds>`   | The wall clock's start, in seconds since the epoch                              |
+| `--timeout <seconds>` | The default poll timeout, in game seconds                                       |
+| `--love <command>`    | The LÖVE executable (default `$CHAPERONE_LOVE` or `love`)                       |
+| `--stall <seconds>`   | Kill a spec process that steps no frame for this long (default 600)             |
+| `--wall <seconds>`    | Kill a spec process that runs this long in all (default 7200)                   |
+
+The exit code is 0 when everything passed, 1 when a test failed or a process crashed, and 2 for a mistake in the command
+line or setup. `chaperone help` prints the options and `chaperone version` the version.
+
+**The output folder is emptied at the start of every run**, except for `record/` when the run doesn't record. Don't
+point `--out` at a folder that holds anything else. It ends up with `report.json` (every file and test) and
+`timing.json`.
+
+How a run stays fast:
+
+- Files start longest first, by the times in the last run's `timing.json`.
+- A file that took 30 s or more and has at least 4 tests is split over up to 4 processes, and its results are merged
+  back in order. This doesn't happen while recording.
+- The default number of processes is the machine's cores less its load average, so a busy machine isn't overloaded.
+- Vsync is off, so frames run as fast as the machine allows.
+- `--skip-draw` saves the drawing no test looks at. Use it only if the game's `love.draw` changes no state.
+
+The window is made borderless and placed far outside every display before it opens, so it doesn't flash or take focus.
+On macOS the process also stays out of the Dock.
+
+## Recordings
+
+`chaperone run --record` writes these for each test, under `<out>/record/<spec module>/`:
+
+- `<nn>-<test>.mp4`: every frame the test drew, as H.264.
+- `<nn>-<test>.timeline.jsonl`: one JSON object per video frame, then one with the result.
+- `index.json`: every test's title, result, files and frame count, and the video's size and frame rate.
+
+With `--record-frames`, a folder of PNGs (`00000.png`, `00001.png`, ...) replaces each MP4, for cutting frame by frame.
+
+Frames are captured at half the window's width and height, and the MP4 is scaled back up by two with hard pixel edges.
+This loses nothing in a pixel-art game drawn at 2x, but halves the detail of a game drawn at the window's own
+resolution.
+
+A timeline line looks like this:
+
+```json
+{ "f": 12, "t": 0.2, "mono": 1.45, "wall": 1773478801.45, "stack": [{ "file": "e2e/player_e2e.lua", "line": 11 }] }
+```
+
+| Field          | Meaning                                                                                   |
+| -------------- | ----------------------------------------------------------------------------------------- |
+| `f`, `t`       | The frame's number from 0, and its time in the video in seconds                           |
+| `mono`, `wall` | The game's clocks                                                                         |
+| `stack`        | The spec lines running, outermost first; written only when it changed since the last line |
+| `events`       | What happened since the last frame, each with a `kind`                                    |
+| `end`          | True on the last line, which also has the test's `status` and `error`                     |
+
+Event kinds are `key`, `key_up`, `text`, `button`, `button_up`, `axis`, `clock`, `reload`, `screenshot`, `ui` and
+`mark`. `t:mark(name)` adds a `mark` event of your own, for example to cut a video on; it does nothing when not
+recording.
+
+### UI marks
+
+A recording can also note where the game drew each UI element. The game keeps a small module of its own for this, so it
+doesn't depend on chaperone, and the config passes it in as `marks = require("marks")`. chaperone uses three fields:
+
+- `on`: set to true while recording. The game adds marks only then.
+- `transform`: set to `love.graphics.transformPoint`, to map drawing coordinates to canvas pixels.
+- `take()`: called once per drawn frame; returns the marks added since the last call and starts a new list.
+
+A mark is `{ k = kind, x = , y = , w = , h = , s = text, l = layer }`; `s` and `l` are optional. They appear in the
+timeline as a `ui` event's `rects`, in pixels of the full-size canvas, not of the half-size frame.
+[examples/basic/marks.lua](examples/basic/marks.lua) is a complete module.
+
+## Record and replay real play
+
+A bug found while playing can be recorded, then replayed frame for frame. chaperone has to be on `LUA_PATH` while you
+play:
+
+```sh
+eval "$(luarocks --lua-version 5.1 path)"
+CHAPERONE_RECORD=1 love .
+```
+
+The session goes to `recordings/<date>-<time>.replay` in the game's save folder. It is written out about once a
+second, on quitting and before the error screen, so a crash keeps what led to it. Replay it with:
+
+```sh
+chaperone replay path/to/session.replay           # add --headed to watch, --record for a video
+```
+
+The replay runs as a single test, with its output in `.chaperone/replay/<name>/`. It restores the recorded save files
+into a test save folder, sets the clocks and the random seed, calls `love.load` with the recorded arguments, and plays
+every event and frame with its original `dt`. It passes if the game doesn't fail.
+
+A recording holds a copy of every file in the save folder except `recordings/`, `backups/`, `logs/` and `*-shm`. If the
+game keeps saves elsewhere, name them with `CHAPERONE_SAVES` (the folder) and `CHAPERONE_SAVE_FILES` (file names,
+separated by commas). They are restored into the save folder under the same names. Check what a save contains before
+sharing a recording.
+
+Anything else the game reads is not recorded: the network, other files, or the time read by other means.
+
+### The .replay format
+
+Version 1 is text, one item per line, words separated by spaces. Names and text are percent-escaped (`%20` is a space,
+`%25` a percent sign). Numbers have 17 significant digits, so they read back exactly.
+
+| Line                   | Meaning                                                           |
+| ---------------------- | ----------------------------------------------------------------- |
+| `game-replay 1`        | The format's name and version; always the first line              |
+| `seed <n>`             | The seed of `love.math` and `math.random`                         |
+| `clock <seconds>`      | `os.time()` at `love.load`                                        |
+| `mono <seconds>`       | `love.timer.getTime()` at `love.load`                             |
+| `arg <word>`           | One of `love.load`'s arguments, in order                          |
+| `save <path> <base64>` | A save file as it was at `love.load`; `-` for an empty one        |
+| `---`                  | The end of the header                                             |
+| `key <key> [repeat]`   | `love.keypressed`; `repeat` for a key repeat                      |
+| `key_up <key>`         | `love.keyreleased`                                                |
+| `text <text>`          | `love.textinput`                                                  |
+| `button <button>`      | `love.gamepadpressed`                                             |
+| `button_up <button>`   | `love.gamepadreleased`                                            |
+| `axis <axis> <value>`  | `love.gamepadaxis`                                                |
+| `focus 0`, `focus 1`   | `love.focus`                                                      |
+| `wall <seconds>`       | `os.time()` changed; the frames after this line see the new value |
+| `frame <dt>`           | One `love.update(dt)`, after the events above it                  |
+
+## Agent mode
+
+`chaperone agent <run.json>` lets another process play the game, such as a script or an AI agent. It writes commands to
+stdin and reads replies from stdout, one JSON object per line. The game stands still between commands.
+
+### The run file
+
+```json
+{ "purpose": "reach level 2", "seed": { "purpose": "fresh" }, "shots": "/tmp/run/shots" }
+```
+
+| Field        | Meaning                                              |
+| ------------ | ---------------------------------------------------- |
+| `purpose`    | Why the run was started, repeated in the first reply |
+| `seed`       | An object describing the state to start from         |
+| `shots`      | The absolute path of the folder for screenshots      |
+| `max_frames` | The most frames one `act` may step (default 3600)    |
+| `max_acts`   | The most `act` commands in the run (default 20000)   |
+
+`seed.purpose` picks the start:
+
+- `"fresh"`: a new game.
+- `"title"`: the game's first boot, with no game started.
+- Anything else, such as `"seeded"`: a game set up from the seed's other fields, whose meaning is the game's own. It is
+  then saved with `love.quit()`, which the game must define, and loaded again, so it starts as a player would find it.
+
+`seed.date` (`"YYYY-MM-DD"`) and `seed.hour` (0 up to 24, fractions allowed) set the wall clock before the game loads.
+`seed.past_opening = false` keeps the game's opening instead of skipping it.
+
+### Commands
+
+| Command                                                                  | Reply                                 |
+| ------------------------------------------------------------------------ | ------------------------------------- |
+| `{"cmd": "observe"}`                                                     | An observation                        |
+| `{"cmd": "act", "held": [], "pressed": [], "released": [], "frames": n}` | An observation, after stepping        |
+| `{"cmd": "shoot"}`                                                       | `{"ok": true, "type": "shot", ...}`   |
+| `{"cmd": "ask", "sql": "SELECT ...", "params": []}`                      | `{"ok": true, "type": "answer", ...}` |
+| `{"cmd": "schema"}`                                                      | `{"ok": true, "type": "schema", ...}` |
+| `{"cmd": "end"}`                                                         | None: the run ends                    |
+
+The game writes a `ready` line first, then answers each command:
+
+```
+{"dt":0.016666666666667,"ok":true,"purpose":"reach level 2","seed":{"purpose":"fresh"},"type":"ready"}
+> {"cmd":"act","held":["right"],"frames":30,"released":["right"]}
+{"observation":{"acted":1,"changes":[],"over":false,"perf":{...},"seen":1,"state":{...}},"ok":true,"type":"observation"}
+```
+
+In an `act`, names are the game's actions, not keys, and every field is optional:
+
+- `held` goes down and stays down, into later acts too, until something releases it.
+- `pressed` is tapped: each goes down for one frame, in order, with a frame between taps. The taps count towards
+  `frames`.
+- `released` comes up before the frames step, or after them if the same act also holds it.
+- `frames` is how many to step (default 1).
+
+An observation has `state` (what the game shows the agent), `changes` (what its event log gained since the last one),
+`over`, the counts `seen` and `acted`, and after an `act` also `perf`: how long its frames took on the real clock.
+
+The answer, schema or screenshot path is in the reply's `answer`, `schema` or `path`. Closing stdin ends the run too.
+
+A failure is `{"ok": false, "error": "..."}`. Most leave the run going: a line that isn't a command, an unknown action
+or too many frames. An `ask` without a `sql` string or an `act` past `max_acts` ends it. The run also ends when `over`
+is true. Read any line that isn't JSON as the game's own output, since its `print` goes to stdout too.
+
+### What the game exposes
+
+A game supports agents by exposing these with `chaperone.expose`. [examples/basic/agent.lua](examples/basic/agent.lua)
+implements them all in about 60 lines.
+
+| Name                 | What it is                                                                        |
+| -------------------- | --------------------------------------------------------------------------------- |
+| `agent_see`          | `function()` returning the observation's `state`                                  |
+| `agent_control`      | A table that turns actions into input; see below                                  |
+| `agent_controls`     | `function()` returning the game's key bindings, handed to `agent_control.new`     |
+| `agent_over`         | `function()`: whether the game is over for good                                   |
+| `agent_log`          | `function()` returning a list of events, oldest first; see below                  |
+| `agent_ask`          | `function(sql, params)` querying the save; the game must keep it read-only        |
+| `agent_schema`       | `function()` describing the tables `agent_ask` can read                           |
+| `agent_world`        | `function()` returning the game in progress, or nil                               |
+| `agent_seed`         | `function(world, seed)` applying a seed                                           |
+| `agent_reopen`       | `function(seed)` applying what a save doesn't keep, once the game is loaded again |
+| `agent_title`        | `function()` going to a first boot, for `"title"`                                 |
+| `agent_skip_opening` | `function(world)` skipping the opening, so the game takes input                   |
+
+`agent_control` has `new(gamepad, keyboard, controls)`, which returns a control, and `pressed(control, action)`,
+`released(control, action)`, `key(control, action)` and `release_all(control)`. `key` must raise an error for an action
+nothing binds.
+
+An event in `agent_log` is `{ kind = "item_bought", time = 90 }`, with optional integers `actor`, `target`, `item` and
+`amount`. A game without a log or a database can return `{}` from `agent_log` and `agent_schema`.
+
+A spec can test all this without another process: `t:agent(seed)` sets the game up in the same way and returns an object
+with `see()`, `pressed(action)`, `released(action)`, `knows(action)`, `frames(n)`, `perf()`, `over()`, `log()`,
+`ask(sql, params)` and `schema()`.
+
+## Environment variables
+
+| Variable               | What it does                                                                               |
+| ---------------------- | ------------------------------------------------------------------------------------------ |
+| `CHAPERONE_LOVE`       | The LÖVE executable the runner starts, when `--love` isn't given                           |
+| `CHAPERONE_RECORD`     | `1` records a normal run of the game for replaying                                         |
+| `CHAPERONE_SAVES`      | With `CHAPERONE_RECORD`, a folder outside the save folder that holds save files            |
+| `CHAPERONE_SAVE_FILES` | The names of the files in it to record, separated by commas                                |
+| `CHAPERONE_PROFILE`    | Milliseconds: profile the updates slower than this in `t:measure`, and frames in `t:timed` |
+| `CHAPERONE_ALLOC`      | `1` counts the bytes each line allocates in `t:measure`                                    |
+| `CHAPERONE_GC_STEP`    | For a game that steps the garbage collector itself: its step in KB. The game reads it      |
+
+chaperone uses `CHAPERONE_GC_STEP` only to refuse `CHAPERONE_ALLOC=1` beside it, since collecting inside a counted frame
+would make the counts wrong.
+
+## Limits
+
+- LÖVE 11.5 on macOS or Linux. Windows is not supported: the runner needs `sh`.
+- The mouse and touch are not simulated, in specs or in replays. Sound and the network are not replaced.
+- The game's own `love.run` is not used in a spec; chaperone's loop calls `love.update` and `love.draw`.
+- The offscreen canvas has no stencil buffer, so `love.graphics.stencil` raises an error when drawing straight to the
+  screen. Drawing into a canvas of your own that has one works.
+- After an error inside `love.draw`, later tests in the same file can fail too. Fix the first failure first.
+- `love.event.quit()` during a spec counts as the window being closed and fails the test. Call `love.quit()` to test
+  what the game does when it closes.
+- GPUs draw blended edges and text differently. If goldens recorded on one machine fail on another, record them where
+  CI runs, raise `threshold`, or use `--save-screenshots` on the other machine.
+- A timeline's `stack` is filled only for specs in a folder named `e2e` inside the game.
+- `chaperone replay` and `chaperone agent` find the config by themselves only at `e2e/config.lua` in the game. Pass
+  `--config` for another place.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Report security problems [privately](SECURITY.md).
+
+## License
+
+[MIT](LICENSE)

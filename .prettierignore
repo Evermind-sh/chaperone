@@ -1,0 +1,10 @@
+pnpm-lock.yaml
+CHANGELOG.md
+dist/
+coverage/
+lua_modules/
+.chaperone/
+.nx/*
+!.nx/pipelines/
+types/love.d.tl
+*.lua

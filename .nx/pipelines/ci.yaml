@@ -1,0 +1,50 @@
+# yaml-language-server: $schema=https://cloud.nx.app/nx-cloud/static/schemas/workflow.schema.json
+#
+# CI for chaperone, on Nx Cloud CI. Only the release workflow (.github/workflows/release.yml) is on GitHub Actions,
+# because it needs a GitHub environment and artifact attestations (docs/RELEASING.md).
+#
+# One job on one Ubuntu machine. The specs run LuaJIT and LÖVE, so `workers: false` keeps every task on that machine
+# (a tool installed in a job step does not exist on a worker). There is one Nx project, so distribution adds nothing.
+name: CI
+
+on:
+  pull-requests:
+    event: PR
+  main-pushes:
+    event: PUSH
+    branches: [main]
+
+env:
+  # corepack fetches the pnpm that package.json names; the image's own pnpm is older. Never wait for a prompt.
+  COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
+  # LÖVE runs under Xvfb (below) with no sound card
+  SDL_AUDIODRIVER: dummy
+
+jobs:
+  check:
+    name: Check
+    resource-class: docker_linux_amd64/small
+    image: ubuntu24.04-node24.22-v3
+    init-steps:
+      - name: Checkout
+        uses: nrwl/nx-cloud-workflows/v6/workflow-steps/checkout/main.yaml
+      - name: Install dependencies
+        # pnpm-workspace.yaml's supply-chain settings apply: an install that trips one fails the job, it is not loosened.
+        script: pnpm install --frozen-lockfile
+    workers: false
+    timeout-minutes: 20
+    steps:
+      - name: Install LuaJIT, LÖVE and Xvfb
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends \
+            luajit libluajit-5.1-dev build-essential unzip curl ca-certificates love xvfb xauth
+      - name: Install LuaRocks
+        run: tools/install-luarocks.sh
+      - name: Install the Lua tools
+        run: tools/setup.sh
+      - name: Type-check, test, run the example's e2e specs, pack the rock and smoke-test it
+        # one X server for every LÖVE window the runner starts
+        run: xvfb-run -a -s "-screen 0 1280x1024x24" pnpm nx run-many -t lint test e2e smoke
+      - name: Check formatting
+        run: pnpm format:check

@@ -1,0 +1,57 @@
+name: Bug report
+description: A spec, a recording, a replay or the runner did something wrong
+labels: [bug]
+body:
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction
+      description: The smallest game and spec that show the problem, or a link to a repo with them.
+      render: lua
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output
+      description: >-
+        The command you ran and everything it printed. For a screenshot problem, attach the golden and the
+        -actual.png and -diff.png files. A .replay file holds the game's save files, so check it before attaching one.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected
+      description: What you expected instead, and why.
+    validations:
+      required: true
+  - type: input
+    id: chaperone
+    attributes:
+      label: chaperone version
+      description: "`chaperone version`"
+    validations:
+      required: true
+  - type: input
+    id: love
+    attributes:
+      label: LÖVE version
+      description: "`love --version`"
+    validations:
+      required: true
+  - type: input
+    id: luajit
+    attributes:
+      label: LuaJIT version
+      description: "`luajit -v`"
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      description: Name, version and CPU, and whether it ran under xvfb-run or in CI.
+    validations:
+      required: true
