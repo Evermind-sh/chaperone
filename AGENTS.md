@@ -25,8 +25,9 @@ Don't commit time-tracking or session records here.
   runs what CI runs.
 - `tools/setup.sh` installs the pinned Lua tools into `lua_modules/`; it needs LuaJIT and LuaRocks 3.12 or later.
   e2e specs need LÖVE 11.5 on `PATH` (or `CHAPERONE_LOVE`).
-- The rock has no dependencies. A game must load chaperone only through `pcall(require, "chaperone")`, so a release
-  build carries none of it.
+- The rock has one dependency, lua-acp-client (the ACP client `chaperone agent --agent` hosts an agent with), named
+  in `tools/pack.lua` and pinned in `tools/setup.sh`. Add no other. A game must load chaperone only through
+  `pcall(require, "chaperone")`, so a release build carries none of it.
 - `types/love.d.tl` is a third-party file under its own licence (`types/README.md`); keep its edits listed there.
 - Keep the supply-chain settings in `pnpm-workspace.yaml` (`minimumReleaseAge`, `trustPolicy`, `blockExoticSubdeps`,
   `strictDepBuilds`). If an install trips one, ask before adding an exception.

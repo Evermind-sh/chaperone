@@ -10,8 +10,8 @@
 End-to-end tests for [LÖVE](https://love2d.org) games, in the style of Playwright. A spec drives the real game inside
 LÖVE: it steps frames at a fixed `dt`, sets the clock, presses keys and gamepad buttons, reads game state and compares
 screenshots. The `chaperone` command runs spec files in parallel, each in its own `love` process. chaperone can also
-measure frame times, record videos, replay real play and let another program play the game. It is written in
-[Teal](https://teal-language.org) and installed as plain Lua.
+measure frame times, record videos, replay real play and let another program or an AI agent play the game. It is
+written in [Teal](https://teal-language.org) and installed as plain Lua.
 
 ```lua
 -- e2e/player_e2e.lua
@@ -59,6 +59,7 @@ end)
   - [The run file](#the-run-file)
   - [Commands](#commands)
   - [What the game exposes](#what-the-game-exposes)
+  - [With an ACP agent](#with-an-acp-agent)
 - [Environment variables](#environment-variables)
 - [Limits](#limits)
 - [Contributing](#contributing)
@@ -70,6 +71,10 @@ end)
 luarocks install chaperone
 ```
 
+The rock has one dependency, [lua-acp-client](https://github.com/Evermind-sh/lua-acp-client), which LuaRocks installs
+with it. It is the client chaperone hosts an AI agent with ([agent mode](#with-an-acp-agent)) and is pure LuaJIT, with
+no dependencies or C of its own.
+
 You need:
 
 - Linux or macOS. Windows support is experimental: see [supported systems](#supported-systems).
@@ -80,6 +85,8 @@ You need:
   LuaRocks defaults to another version. On Windows the runner must run on LuaJIT: it starts and stops processes
   through LuaJIT's FFI rather than a shell.
 - ffmpeg on your `PATH`, only for `--record`.
+- For agent mode with `--agent`: LuaJIT running the `chaperone` command (lua-acp-client starts the agent through
+  LuaJIT's FFI), macOS or Linux, and the agent itself, which you install ([with an ACP agent](#with-an-acp-agent)).
 
 ### Supported systems
 
@@ -534,6 +541,9 @@ xvfb-run -a chaperone run                  # Linux without a display, as in CI
 | `--love <command>`     | The LÖVE executable (default `love`)                                                                |
 | `--stall <seconds>`    | Kill a spec process that steps no frame for this long (default 600)                                 |
 | `--wall <seconds>`     | Kill a spec process that runs this long in all (default 7200)                                       |
+| `--agent <agent>`      | With `agent`: the ACP agent that plays ([with an ACP agent](#with-an-acp-agent))                    |
+| `--agents <json>`      | Custom ACP agents by id, as a JSON object                                                           |
+| `--agents-file <path>` | A JSON file of custom ACP agents                                                                    |
 | `--config-file <path>` | Read this file instead of the `chaperone.config.lua` found from here ([below](#configuration-file)) |
 | `--no-config-file`     | Read no `chaperone.config.lua`                                                                      |
 
@@ -583,11 +593,12 @@ So a checked-in file holds the project's settings, a flag changes one run, and a
 - **Finding it.** chaperone reads the `chaperone.config.lua` in the folder it runs in, or else the nearest one above
   it, stopping at the repository's root (the folder with `.git`). `--config-file <path>` or `CHAPERONE_CONFIG_FILE`
   names another file; `--no-config-file` or `CHAPERONE_NO_CONFIG_FILE=1` reads none. `help` and `version` read none.
-- **Paths** in the file (`game`, `specs`, `snapshots`, `out`, and `love` when it has a `/`) are from the file's folder;
-  on the command line and in the environment they are from the folder chaperone runs in.
+- **Paths** in the file (`game`, `specs`, `snapshots`, `out`, `agents_file`, and `love` when it has a `/`) are from the
+  file's folder; on the command line and in the environment they are from the folder chaperone runs in.
 - **Values** are checked as the command line checks them: `workers = "4"` is refused, as `--workers four` is. In the
   environment, booleans are `1`, `0`, `true` or `false` (so `CHAPERONE_HEADED=0` turns off a file's `headed = true`),
-  and `CHAPERONE_ONLY` takes spec names separated by commas or spaces.
+  and `CHAPERONE_ONLY` takes spec names separated by commas or spaces. `agents` is a Lua table in the file and a JSON
+  object on the command line and in the environment.
 - **Errors** name where the value came from: `chaperone.config.lua: workers takes a number, not "four"`,
   `--workers takes 1 or more`, `CHAPERONE_HEADED takes 1, 0, true or false, not "yes"`. A key the file doesn't know is
   refused with its name, so a misspelt option can't be ignored quietly.
@@ -616,6 +627,9 @@ So a checked-in file holds the project's settings, a flag changes one run, and a
 | `love`             | `CHAPERONE_LOVE`             | `--love`             |
 | `stall`            | `CHAPERONE_STALL`            | `--stall`            |
 | `wall`             | `CHAPERONE_WALL`             | `--wall`             |
+| `agent`            | `CHAPERONE_AGENT`            | `--agent`            |
+| `agents`           | `CHAPERONE_AGENTS`           | `--agents`           |
+| `agents_file`      | `CHAPERONE_AGENTS_FILE`      | `--agents-file`      |
 |                    | `CHAPERONE_CONFIG_FILE`      | `--config-file`      |
 |                    | `CHAPERONE_NO_CONFIG_FILE`   | `--no-config-file`   |
 
@@ -743,7 +757,9 @@ Version 2 added the mouse and touch lines, and chaperone reads version 1 files a
 ## Agent mode
 
 `chaperone agent <run.json>` lets another process play the game, such as a script or an AI agent. It writes commands to
-stdin and reads replies from stdout, one JSON object per line. The game stands still between commands.
+stdin and reads replies from stdout, one JSON object per line. The game stands still between commands. With `--agent`,
+chaperone instead starts an AI agent itself and gives it the same commands as tools
+([with an ACP agent](#with-an-acp-agent)).
 
 ### The run file
 
@@ -840,6 +856,92 @@ A spec can test all this without another process: `t:agent(seed)` sets the game 
 with `see()`, `pressed(action)`, `released(action)`, `knows(action)`, `frames(n)`, `perf()`, `over()`, `log()`,
 `ask(sql, params)` and `schema()`.
 
+### With an ACP agent
+
+`--agent` makes chaperone the host of an AI agent: any agent that speaks the
+[Agent Client Protocol](https://agentclientprotocol.com) (ACP), such as Claude Code, Codex or Gemini CLI, through
+[lua-acp-client](https://github.com/Evermind-sh/lua-acp-client). chaperone starts the game, gives the agent the
+[commands](#commands) as tools of an MCP server named `chaperone` (`observe`, `act`, `shoot`, `ask` and `schema`),
+prompts it with the run's `purpose`, seed and frame time, and passes each tool call to the game and its reply back.
+`shoot` also shows the agent the screenshot.
+
+```sh
+chaperone agent run.json --agent claude-acp                    # Claude Code, by its ACP registry id
+chaperone agent run.json --agent codex-acp                     # Codex
+chaperone agent run.json --agent "cmd acp"                     # any command that starts an ACP agent
+chaperone agent run.json --agent "pnpm exec claude-agent-acp"  # an adapter your project installed
+```
+
+The value goes to lua-acp-client as it is, and is one of:
+
+- an id from the [ACP registry](https://github.com/agentclientprotocol/registry), such as `claude-acp`, `codex-acp`,
+  `gemini`, `github-copilot-cli`, `cursor` or `opencode` (lua-acp-client's
+  [list of agents](https://github.com/Evermind-sh/lua-acp-client#registry-agents)). chaperone starts the agent's
+  installed program from your `PATH`, such as `claude-agent-acp` for `claude-acp`;
+- the id of a custom agent (below);
+- any other command line, split on spaces (quotes group words; no shell runs it).
+
+**chaperone never installs an agent.** It works out what will run before the game starts and prints it
+(`chaperone: the agent is Claude Agent (claude-acp): claude-agent-acp`). When a registry agent isn't installed, it
+prints how to install it, from the registry's entry, and exits with code 2 before anything starts:
+
+```text
+chaperone: cannot start the agent codex-acp.
+cannot start Codex (codex-acp): codex-acp is not on PATH; lua-acp-client never installs agents; install it yourself:
+  - npm install -g @agentclientprotocol/codex-acp@2.18.0 (needs Node.js)
+  See https://github.com/agentclientprotocol/codex-acp.
+Or give a custom agent with a command that starts it: agents = { ["codex-acp"] = { command = "..." } } or the same entry in a config file.
+chaperone never installs agents.
+```
+
+Claude Code and Codex speak ACP through adapters published as npm packages (`@agentclientprotocol/claude-agent-acp`
+and `@agentclientprotocol/codex-acp`), so installing them needs Node.js; chaperone and lua-acp-client don't, and
+neither do agents with ACP built in. The agent itself must be installed and signed in with its own tools first (for
+example `claude`, or `codex login`). To run an adapter through `npx`, which downloads it, say so with a custom agent:
+`["claude-acp"] = { command = "npx -y @agentclientprotocol/claude-agent-acp" }`.
+
+The agent and custom agents can be checked in with the [configuration file](#configuration-file):
+
+```lua
+-- chaperone.config.lua
+return {
+	agent = "command-code",
+	agents = {
+		-- not in the registry
+		["command-code"] = { command = "cmd acp" },
+		-- replaces the registry's claude-acp with your repository's own copy
+		["claude-acp"] = { command = { "./node_modules/.bin/claude-agent-acp" } },
+		mine = { command = "/opt/agents/bin/mine", args = { "--acp" }, env = { MINE_LOG = "debug" } },
+	},
+	-- more custom agents, in the shape editors such as Zed use
+	agents_file = "acp-agents.json",
+}
+```
+
+```json
+{ "agents": { "command-code": { "command": "cmd", "args": ["acp"] } } }
+```
+
+A custom agent has `command` (a string or a list) and may have `args`, `env`, `name` and `cwd`. `agents` wins over the
+file's entries, and a custom agent with a registry id replaces that agent. On the command line and in the environment,
+`--agents` and `CHAPERONE_AGENTS` take the same table as JSON. A custom agent's command and `cwd`, when relative, are
+from the folder chaperone runs in.
+
+While it plays:
+
+- The agent's session works in the game folder. chaperone allows the agent's calls to its own tools and refuses every
+  other permission request the agent makes (editing files, running commands). An agent that runs its own tools
+  without asking isn't stopped by this.
+- The agent needs MCP over ACP (`mcpCapabilities.acp`) to reach the tools; one without it fails with a message saying
+  so.
+- chaperone prints the agent's text (`agent: ...`), each tool call (`chaperone: act {...}`) and the game's own output.
+- `--stall` is how long the game may take to answer one tool call, and `--wall` how long the agent's turn may take.
+- The run ends when the agent ends its turn, and when the game is over or past `max_acts`: then the tools answer that
+  the run has ended.
+
+The exit code is 0 when the agent ended its turn normally and the game exited cleanly, 1 when either didn't, and 2 when
+the agent can't be started.
+
 ## Environment variables
 
 | Variable               | What it does                                                                                         |
@@ -862,6 +964,7 @@ would make the counts wrong.
 - GPUs draw blended edges and text differently, which chaperone can't change. If goldens recorded on one machine fail
   on another, see [goldens on more than one system](#goldens-on-more-than-one-system).
 - Windows is experimental and untested on Windows itself ([supported systems](#supported-systems)). Use WSL.
+- `--agent` runs on macOS and Linux only, under LuaJIT, as lua-acp-client does.
 
 ## Contributing
 

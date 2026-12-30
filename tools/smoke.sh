@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Installs the packed rock (tools/pack.lua) into a scratch LuaRocks tree the way a user would, then runs the example
-# games' specs with the installed `chaperone` command and the installed modules only: proves the rock is complete.
+# Installs the packed rock (tools/pack.lua) into a scratch LuaRocks tree the way a user would (its dependency,
+# lua-acp-client, comes from luarocks.org), then runs the example games' specs and an agent run with an ACP agent (the
+# specs' fake one) with the installed `chaperone` command and the installed modules only: proves the rock is complete.
 #
 #   tools/smoke.sh [<rockspec>]     default: the one in dist/rock (the `pack` target's)
 #
@@ -43,4 +44,25 @@ for example in basic nectar-drift; do
   fi
   grep -q '"ok":true' "$report"
 done
-echo "smoke: the installed rock ran the examples' specs"
+# an agent run with an ACP agent, through the installed lua-acp-client: the specs' fake agent plays the basic example
+# in real LÖVE, so the rock's dependency, the MCP tools and the game's wire are all the installed ones
+cat > "$scratch/play.json" << 'EOF'
+[{"call": "observe"}, {"call": "act", "arguments": {"held": ["right"], "frames": 10, "released": ["right"]}}]
+EOF
+echo '{"purpose": "walk right", "seed": {"purpose": "fresh"}, "shots": "'"$scratch"'/shots"}' > "$scratch/run.json"
+rocks="$scratch/tree/share/lua/5.1"
+cat > "$scratch/agents.json" << EOF
+{"agents": {"fake": {"command": ["luajit", "$PWD/packages/chaperone/spec/fixtures/fake_agent.lua",
+  "--play=$scratch/play.json"], "env": {"LUA_PATH": "$rocks/?.lua;$rocks/?/init.lua;;"}}}}
+EOF
+(cd "$scratch" && LUA_PATH= "$scratch/tree/bin/chaperone" agent run.json --game basic --out "$scratch/out-agent" \
+  --agent fake --agents-file agents.json) > "$scratch/agent.log" 2>&1 || {
+  cat "$scratch/agent.log" >&2
+  exit 1
+}
+grep -q '^agent: act: {"observation":{"acted":1' "$scratch/agent.log" || {
+  cat "$scratch/agent.log" >&2
+  echo "smoke: the agent run didn't act" >&2
+  exit 1
+}
+echo "smoke: the installed rock ran the examples' specs and an ACP agent run"

@@ -28,8 +28,8 @@ pnpm install
 tools/setup.sh
 ```
 
-`tools/setup.sh` installs the pinned Lua tools (tl, busted and luacov) into `lua_modules/`. Running it again skips what
-is already there.
+`tools/setup.sh` installs the pinned Lua tools (tl, busted and luacov) and the rock's one dependency, lua-acp-client,
+into `lua_modules/`. Running it again skips what is already there.
 
 `pnpm install` will not install a version published less than a day ago or one published with weaker trust than earlier
 versions, and no dependency may run install scripts (`pnpm-workspace.yaml`). If an install fails on one of those checks,
@@ -45,6 +45,7 @@ packages/chaperone/
     config.tl             the project config's fields
     cli/                  the `chaperone` command
   spec/                 unit specs (busted), run without LÖVE
+    fixtures/             a fake ACP agent and a fake game, so agent mode's specs need no real agent
   bin/chaperone.lua     the command's entry point
   coverage.lua          the files the coverage gate leaves out, each with its reason
 examples/basic/         a small game with specs in e2e/ and goldens in e2e/__snapshots__/: the README's example
