@@ -34,6 +34,7 @@ end)
 ## Contents
 
 - [Install](#install)
+  - [Supported systems](#supported-systems)
 - [Set up a game](#set-up-a-game)
 - [Write specs](#write-specs)
   - [Time](#time)
@@ -70,7 +71,7 @@ luarocks install chaperone
 
 You need:
 
-- macOS, Linux or Windows.
+- Linux or macOS. Windows support is experimental: see [supported systems](#supported-systems).
 - LÖVE 11.5. The runner starts `love` from your `PATH`; name another executable with `--love` or `CHAPERONE_LOVE` (on
   macOS, `/Applications/love.app/Contents/MacOS/love`). On Windows it looks for `lovec.exe` (the console build, whose
   output it can read) or `love.exe` on `PATH`, then in `Program Files\LOVE`.
@@ -78,6 +79,18 @@ You need:
   LuaRocks defaults to another version. On Windows the runner must run on LuaJIT: it starts and stops processes
   through LuaJIT's FFI rather than a shell.
 - ffmpeg on your `PATH`, only for `--record`.
+
+### Supported systems
+
+| System  | Support      | How it is tested                                                                                  |
+| ------- | ------------ | ------------------------------------------------------------------------------------------------- |
+| Linux   | Supported    | CI runs every check on each pull request: Ubuntu 24.04, x86-64, Xvfb and Mesa's software renderer |
+| macOS   | Supported    | The full check is run on macOS during development, but not in CI                                  |
+| Windows | Experimental | Never run on Windows. Its runner is tested only against a stand-in for Windows' system calls      |
+
+On Windows, run chaperone under [WSL](https://learn.microsoft.com/windows/wsl/), which is Linux and so supported.
+The native Windows runner may work, but nothing has checked that it does; if you try it, please report what happens.
+Only LÖVE 11.5 is supported, on every system.
 
 ## Set up a game
 
@@ -774,9 +787,7 @@ would make the counts wrong.
   [`chaperone.request`](#sound-and-the-network) first, or expose a seam a spec can stub.
 - GPUs draw blended edges and text differently, which chaperone can't change. If goldens recorded on one machine fail
   on another, see [goldens on more than one system](#goldens-on-more-than-one-system).
-- This project's CI runs on Linux only. The Windows runner is tested against a stand-in for kernel32, not on
-  Windows itself; if it fails there, run specs under WSL, where the Linux runner works as it does anywhere, and
-  please report it.
+- Windows is experimental and untested on Windows itself ([supported systems](#supported-systems)). Use WSL.
 
 ## Contributing
 

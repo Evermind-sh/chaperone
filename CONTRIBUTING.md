@@ -13,7 +13,8 @@ Thanks for helping. This guide covers setting up the repo, making a change and g
 
 You need:
 
-- macOS or Linux.
+- macOS or Linux (on Windows, WSL). Windows' native runner is experimental: nothing here runs on Windows, so a change to
+  `packages/chaperone/src/chaperone/cli/windows.tl` or `cli/kernel32.tl` is checked only by its unit specs.
 - [LÖVE](https://love2d.org) 11.5 as `love`, [LuaJIT](https://luajit.org) as `luajit` and
   [LuaRocks](https://luarocks.org) as `luarocks`, all on your `PATH`.
 - Node.js 24 (`.node-version` names it) and pnpm, for the build tools only. `corepack enable` installs the pnpm version
