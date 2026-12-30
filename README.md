@@ -43,6 +43,33 @@ end)
 - [Environment variables](#environment-variables)
 - [Limits](#limits)
 
+## Contents
+
+- [Install](#install)
+- [Set up a game](#set-up-a-game)
+- [Write specs](#write-specs)
+  - [Time](#time)
+  - [Input](#input)
+  - [State and saves](#state-and-saves)
+  - [Expectations](#expectations)
+  - [Screenshots](#screenshots)
+  - [Tests and hooks](#tests-and-hooks)
+  - [Project config and fixtures](#project-config-and-fixtures)
+  - [Timed and measured runs](#timed-and-measured-runs)
+- [Run specs](#run-specs)
+- [Recordings](#recordings)
+  - [UI marks](#ui-marks)
+- [Record and replay real play](#record-and-replay-real-play)
+  - [The .replay format](#the-replay-format)
+- [Agent mode](#agent-mode)
+  - [The run file](#the-run-file)
+  - [Commands](#commands)
+  - [What the game exposes](#what-the-game-exposes)
+- [Environment variables](#environment-variables)
+- [Limits](#limits)
+- [Contributing](#contributing)
+- [License](#license)
+
 ## Install
 
 ```sh
