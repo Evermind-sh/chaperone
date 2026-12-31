@@ -39,7 +39,7 @@ numbers and dots.
    for the dry run to pack the rock that would ship. Read the log: the version Nx picked, the changelog entry and the
    rockspec. Approve the `publish` job: in a dry run it only checks the key, the rockspec and the version.
 3. Run it again with **Dry run** cleared. Leave **version** as `auto`, or give `patch`, `minor`, `major`, a prerelease
-   kind or an exact version. Tick **First release** only for the first one.
+   kind or an exact version.
 4. Approve the `publish` job. Then check `luarocks install chaperone <version>` in a clean tree, and the attestation:
    `gh attestation verify chaperone-<version>-1.src.rock --repo Evermind-sh/chaperone`.
 
@@ -47,9 +47,6 @@ If `publish` fails after `release` succeeded, the tag and GitHub release already
 the failed job (**Re-run failed jobs**): it uploads the same files.
 
 ## Setup the release depends on
-
-`tools/setup-release.sh github` shows the GitHub side (`--apply` makes it) and prints the steps done by hand;
-`tools/setup-release.sh check` reports what is in place.
 
 - **`luarocks` environment** on GitHub: deployment branches limited to `main`, a maintainer as required reviewer, and
   the `LUAROCKS_API_KEY` secret.
