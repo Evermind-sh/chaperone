@@ -1,3 +1,9 @@
+## 0.1.1 (2026-12-31)
+
+### 🚀 Features
+
+- run a spec file from elsewhere, turn sharding off, and share timing across checkouts ([#13](https://github.com/Evermind-sh/chaperone/pull/13))
+
 ## 0.1.0 (2026-12-30)
 
 ### 🚀 Features
