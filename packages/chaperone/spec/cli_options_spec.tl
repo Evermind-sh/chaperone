@@ -82,12 +82,36 @@ describe("chaperone's command line", function()
 			[{ "run", "--record-frames" }] = "--record-frames needs --record",
 			[{ "replay" }] = "replay takes one file",
 			[{ "agent", "a.json", "b.json" }] = "agent takes one file",
+			[{ "replay", "a.rec", "--file", "s.lua" }] = "--file is for run",
+			[{ "run", "boot", "--file", "s.lua" }] = "--file runs one file: leave out the spec names",
+			[{ "run", "--module", "e2e.s" }] = "--module needs --file",
 		}
 		for argv, why in pairs(cases) do
 			local o, err = options.parse(argv, env({}))
 			assert.is_nil(o)
 			assert.are.equal(why, err)
 		end
+	end)
+
+	it("runs one spec file from anywhere, as a module it names", function()
+		local o = options.parse({ "run", "--file", "/tmp/s.lua", "--module", "e2e.scenarios.s" }, env({}))
+		assert.are.same({ "/tmp/s.lua", "e2e.scenarios.s" }, { o.file, o.module })
+		assert.are.same({}, o.files)
+		o = options.parse({ "run" }, env({ CHAPERONE_FILE = "s.lua" }))
+		assert.are.same({ "s.lua" }, { o.file, o.module })
+	end)
+
+	it("shards unless turned off, and takes a shared timing file", function()
+		local o = options.parse({ "run" }, env({}))
+		assert.is_true(o.shard)
+		assert.is_nil(o.timing)
+		o = options.parse({ "run", "--no-shard", "--timing", "/cache/game.json" }, env({}))
+		assert.is_false(o.shard)
+		assert.are.equal("/cache/game.json", o.timing)
+		o = options.parse({ "run" }, env({ CHAPERONE_SHARD = "0", CHAPERONE_TIMING = "t.json" }))
+		assert.are.same({ false, "t.json" }, { o.shard, o.timing })
+		assert.is_true(options.parse({ "run", "--no-shard" }, env({ CHAPERONE_SHARD = "1" })).shard)
+		assert.matches("%-%-no%-shard", options.USAGE)
 	end)
 
 	it("lists every option with its config key and environment variable", function()
@@ -265,6 +289,15 @@ describe("chaperone's options from a config file and the environment", function(
 		assert.are.equal("--agents takes " .. shape .. ", not a table", err)
 	end)
 
+	it("reads a spec file, sharding and a timing file from the config file, with paths from its folder", function()
+		local values: {string: any} = { file = "build/s.lua", module = "e2e.s", shard = false, timing = "cache/t.json" }
+		local o = options.parse({ "run" }, env({}), file(values))
+		assert.are.same(
+			{ "/repo/build/s.lua", "e2e.s", false, "/repo/cache/t.json" },
+			{ o.file, o.module, o.shard, o.timing }
+		)
+	end)
+
 	it("takes the file's spec names for run only", function()
 		local o = options.parse({ "replay", "a.rec" }, env({ CHAPERONE_ONLY = "menu" }), file({ only = { "boot" } }))
 		assert.are.same({ "a.rec" }, o.files)
@@ -285,6 +318,8 @@ describe("chaperone's options from a config file and the environment", function(
 			[{ only = { 1 } }] = F .. ": only takes a list of names, not a table",
 			[{ only = { a = "menu" } }] = F .. ": only takes a list of names, not a table",
 			[{ record_frames = true }] = F .. ": record_frames needs record",
+			[{ module = "e2e.s" }] = F .. ": module needs file",
+			[{ shard = "no" }] = F .. ': shard takes true or false, not "no"',
 		}
 		for values, why in pairs(cases) do
 			local o, err = options.parse({ "run" }, env({}), file(values))
@@ -296,6 +331,7 @@ describe("chaperone's options from a config file and the environment", function(
 			[{ CHAPERONE_WORKERS = "0" }] = "CHAPERONE_WORKERS takes 1 or more",
 			[{ CHAPERONE_HEADED = "yes" }] = 'CHAPERONE_HEADED takes 1, 0, true or false, not "yes"',
 			[{ CHAPERONE_RECORD_FRAMES = "1" }] = "CHAPERONE_RECORD_FRAMES needs CHAPERONE_RECORD_TESTS",
+			[{ CHAPERONE_MODULE = "e2e.s" }] = "CHAPERONE_MODULE needs CHAPERONE_FILE",
 		}
 		for vars_, why in pairs(vars) do
 			local o, err = options.parse({ "run" }, env(vars_))

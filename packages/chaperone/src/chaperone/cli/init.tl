@@ -101,6 +101,20 @@ local function write(path: string, text: string)
 	f:close()
 end
 
+-- A timing file's measures, or nil when it is missing or not JSON (another run may be halfway through writing a
+-- shared one).
+local function read_timing(path: string): plan.Timing
+	local text = read(path)
+	if not text then
+		return nil
+	end
+	local ok, t = pcall(json.decode, text)
+	if ok and type(t) == "table" then
+		return t as plan.Timing
+	end
+	return nil
+end
+
 -- LUA_PATH for the game's processes: where chaperone is installed, the specs' parent folder, then Lua's default (";;").
 function cli.lua_path(home: string, specs_parent: string): string
 	local parts: {string} = {}
@@ -210,6 +224,51 @@ local function setup(sys: cli.System, o: options.Options): Setup, string
 	}, nil
 end
 
+-- What to run: the spec names and the module each runs as, from the specs folder or one `--file`; nil and why not.
+local function specs_to_run(sys: cli.System, o: options.Options, s: Setup): {string}, {string: string}, string
+	local modules: {string: string} = {}
+	if o.file then
+		local file = absolute(sys, o.file)
+		if not sys.exists(file) then
+			return nil, nil, "no spec file at " .. file
+		end
+		local module = o.module or (s.package .. "." .. file:match("([^/]+)$"):gsub("%.lua$", ""))
+		-- named in the output, the goldens and the timing as the specs folder's own specs are, without its package
+		local name = module:sub(1, #s.package + 1) == s.package .. "." and module:sub(#s.package + 2) or module
+		o.file = file
+		modules[name] = module
+		return { name }, modules, nil
+	end
+	local all = plan.discover(sys.list(s.specs))
+	local names, unknown = plan.select(all, o.files)
+	if not names then
+		return nil, nil, ("no spec named %s in %s"):format(table.concat(unknown, ", "), s.specs)
+	elseif #names == 0 then
+		return nil, nil, s.specs .. " has no *_e2e.lua specs"
+	end
+	for _, n in ipairs(names) do
+		modules[n] = s.package .. "." .. n
+	end
+	return names, modules, nil
+end
+
+-- Writes this run's timing into the shared timing file, merged with what is there now (other checkouts' runs). A
+-- file that can't be written is said, not fatal: the run itself is done.
+local function share_timing(sys: cli.System, path: string, m: merge.Merged)
+	local dir = path:match("^(.+)/[^/]*$")
+	if dir then
+		sys.mkdir(dir)
+	end
+	local text = report.json(merge.timing(m, read_timing(path) or {})) .. "\n"
+	local f = io.open(path, "wb")
+	if not f then
+		sys.print("chaperone: cannot write the timing file " .. path)
+		return
+	end
+	f:write(text)
+	f:close()
+end
+
 -- `chaperone run`: every selected spec file, returns the exit code.
 local function run_specs(sys: cli.System, o: options.Options): integer
 	local s, err = setup(sys, o)
@@ -217,16 +276,14 @@ local function run_specs(sys: cli.System, o: options.Options): integer
 		sys.print("chaperone: " .. err)
 		return 2
 	end
-	local all = plan.discover(sys.list(s.specs))
-	local names, unknown = plan.select(all, o.files)
+	local names, modules, why = specs_to_run(sys, o, s)
 	if not names then
-		sys.print(("chaperone: no spec named %s in %s"):format(table.concat(unknown, ", "), s.specs))
-		return 2
-	elseif #names == 0 then
-		sys.print("chaperone: " .. s.specs .. " has no *_e2e.lua specs")
+		sys.print("chaperone: " .. why)
 		return 2
 	end
-	local timing = (json.decode(read(s.out .. "/timing.json") or "{}") or {}) as plan.Timing
+	-- the last run's timing in this output folder, else the shared file's (a fresh checkout has no output yet)
+	local shared = o.timing and absolute(sys, o.timing)
+	local timing = read_timing(s.out .. "/timing.json") or (shared and read_timing(shared)) or {}
 	-- an unrecorded run keeps the last recordings, which someone may still be watching
 	local keep = not o.record and "record" or nil
 	sys.empty(s.out, keep)
@@ -234,7 +291,7 @@ local function run_specs(sys: cli.System, o: options.Options): integer
 	if record_dir then
 		sys.mkdir(record_dir)
 	end
-	local work = plan.work(names, timing, not o.record)
+	local work = plan.work(names, timing, o.shard and not o.record)
 	local workers = o.workers or plan.workers(sys.machine())
 	workers = math.min(workers, #work)
 	local skip_draw = o.skip_draw and not o.headed and not o.record
@@ -247,7 +304,7 @@ local function run_specs(sys: cli.System, o: options.Options): integer
 	local function start(worker: integer)
 		local w = work[next_work]
 		next_work = next_work + 1
-		local module = s.package .. "." .. w.name
+		local module = modules[w.name]
 		local snapshots = o.snapshots and absolute(sys, o.snapshots) .. "/" .. w.name
 		if o.update_snapshots then
 			sys.mkdir(snapshots)
@@ -255,6 +312,10 @@ local function run_specs(sys: cli.System, o: options.Options): integer
 		local args = { s.game, "--e2e", module, "--worker", tostring(worker), "--out", s.out, "--snapshots", snapshots }
 		for _, a in ipairs(common) do
 			args[#args + 1] = a
+		end
+		if o.file then
+			args[#args + 1] = "--file"
+			args[#args + 1] = o.file
 		end
 		if record_dir then
 			args[#args + 1] = "--record"
@@ -285,7 +346,7 @@ local function run_specs(sys: cli.System, o: options.Options): integer
 				local now = sys.now()
 				local code = sys.poll(p, now, o.stall, o.wall)
 				if code then
-					local module = s.package .. "." .. w.name
+					local module = modules[w.name]
 					local text = read(s.out .. "/" .. plan.report_name(module, w.shard and w.shard.index))
 					runs[#runs + 1] = {
 						name = w.name,
@@ -308,6 +369,9 @@ local function run_specs(sys: cli.System, o: options.Options): integer
 	local m = merge.runs(runs)
 	write(s.out .. "/report.json", report.json(m) .. "\n")
 	write(s.out .. "/timing.json", report.json(merge.timing(m, timing)) .. "\n")
+	if shared then
+		share_timing(sys, shared, m)
+	end
 	sys.print(("chaperone: %s (%s/report.json)"):format(merge.line(m.summary), o.out))
 	return m.ok and 0 or 1
 end
