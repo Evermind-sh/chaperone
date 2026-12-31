@@ -19,7 +19,7 @@ echo "ran $module"
 case "$module" in
   *crash_e2e) exit 9 ;;
   *fail_e2e) printf '{"summary":{"passed":0,"failed":1,"skipped":0},"tests":[{"title":"t","status":"failed"}]}' > "$out/$module$shard.json"; exit 1 ;;
-  *_e2e) printf '{"summary":{"passed":1,"failed":0,"skipped":0},"tests":[{"title":"t","status":"passed"}]}' > "$out/$module$shard.json" ;;
+  *scenario*|*_e2e) printf '{"summary":{"passed":1,"failed":0,"skipped":0},"tests":[{"title":"t","status":"passed"}]}' > "$out/$module$shard.json" ;;
 esac
 exit 0
 ]=]
@@ -232,6 +232,84 @@ describe("the chaperone runner", function()
 		assert.are.equal(1, #all)
 		assert.matches("%-%-record " .. dir:gsub("%p", "%%%0") .. "/%.chaperone/record %-%-record%-frames$", all[1])
 		assert.is_false(is_dir(dir .. "/.chaperone/record/old"))
+	end)
+
+	it("turns sharding off, and shares timing across checkouts through a timing file", function()
+		write(dir .. "/game/e2e/long_e2e.lua", "")
+		local shared = dir .. "/cache/game/timing.json"
+		os.execute(("mkdir -p '%s/cache/game'"):format(dir))
+		write(shared, '{"long_e2e":{"seconds":60,"tests":8},"other_e2e":{"seconds":5,"tests":1}}')
+		-- a fresh checkout has no timing of its own: the shared file's schedules it
+		assert.are.equal(0, run("run", "--game", "game", "--workers", "2", "--timing", "cache/game/timing.json"))
+		assert.are.equal(2, #calls())
+		-- and both are written: the shared one keeps what other checkouts measured
+		assert.matches('"long_e2e":{"seconds":[%d.]+,"tests":2}', read(shared))
+		assert.matches('"other_e2e":{"seconds":5,"tests":1}', read(shared))
+		assert.matches('"long_e2e":{"seconds":[%d.]+,"tests":2}', read(dir .. "/.chaperone/timing.json"))
+
+		-- the checkout's own timing wins once it has one
+		write(dir .. "/.chaperone/timing.json", '{"long_e2e":{"seconds":1,"tests":8}}')
+		os.execute(("rm -f '%s'/bin/args.*"):format(dir))
+		write(shared, '{"long_e2e":{"seconds":60,"tests":8}}')
+		vars.CHAPERONE_TIMING = shared
+		assert.are.equal(0, run("run", "--game", "game", "--workers", "2"))
+		assert.are.equal(1, #calls())
+
+		-- --no-shard keeps a long file in one process
+		vars.CHAPERONE_TIMING = nil
+		write(dir .. "/.chaperone/timing.json", '{"long_e2e":{"seconds":60,"tests":8}}')
+		os.execute(("rm -f '%s'/bin/args.*"):format(dir))
+		assert.are.equal(0, run("run", "--game", "game", "--workers", "2", "--no-shard"))
+		assert.are.equal(1, #calls())
+		assert.is_nil((calls()[1]:find("--shard", 1, true)))
+
+		-- a half-written shared file is no timing, and one that can't be written is said
+		os.execute(("rm -rf '%s/.chaperone'"):format(dir))
+		write(shared, '{"long_e2e":')
+		assert.are.equal(0, run("run", "--game", "game", "--timing", shared))
+		assert.matches('"long_e2e"', read(shared))
+		assert.are.equal(0, run("run", "--game", "game", "--timing", dir .. "/cache"))
+		assert.are.equal("chaperone: cannot write the timing file " .. dir .. "/cache", printed[#printed - 1])
+	end)
+
+	it("runs one spec file from outside the specs folder, with the specs folder on the Lua path", function()
+		write(dir .. "/game/e2e/a_e2e.lua", "")
+		os.execute(("mkdir -p '%s/.review/night/build'"):format(dir))
+		write(dir .. "/.review/night/build/scenario.lua", "")
+		local file = dir .. "/.review/night/build/scenario.lua"
+		assert.are.equal(
+			0,
+			run(
+				"run",
+				"--game",
+				"game",
+				"--file",
+				".review/night/build/scenario.lua",
+				"--module",
+				"e2e.scenarios.night"
+			)
+		)
+		assert.are.same({
+			dir
+				.. "/game --e2e e2e.scenarios.night --worker 1 --out "
+				.. dir
+				.. "/.chaperone --snapshots "
+				.. dir
+				.. "/game/e2e/__snapshots__/scenarios.night --file "
+				.. file,
+		}, calls())
+		assert.matches("^── scenarios.night ", printed[1])
+		assert.matches("1 passed", printed[#printed])
+		assert.matches('"scenarios.night":', read(dir .. "/.chaperone/timing.json"))
+		-- named after the file without --module, and by its whole name outside the specs package
+		os.execute(("rm -f '%s'/bin/args.*"):format(dir))
+		assert.are.equal(0, run("run", "--game", "game", "--file", file))
+		assert.matches("%-%-e2e e2e%.scenario .*/__snapshots__/scenario %-%-file", calls()[1])
+		os.execute(("rm -f '%s'/bin/args.*"):format(dir))
+		assert.are.equal(0, run("run", "--game", "game", "--file", file, "--module", "review.scenario"))
+		assert.matches("%-%-e2e review%.scenario .*/__snapshots__/review%.scenario %-%-file", calls()[1])
+		assert.are.equal(2, run("run", "--game", "game", "--file", "nowhere.lua"))
+		assert.are.equal("chaperone: no spec file at " .. dir .. "/nowhere.lua", printed[#printed])
 	end)
 
 	it("says what is wrong with the folders and the names", function()

@@ -43,6 +43,8 @@ local record options
 		path: boolean
 		-- Only on the command line and in the environment (which file to read, or none).
 		no_file: boolean
+		-- A boolean that is on unless turned off: its flag turns it off (`--no-shard`).
+		off: boolean
 	end
 
 	-- Every option, in --help's order.
@@ -60,6 +62,16 @@ local record options
 		out: string
 		-- Spec names to run (every spec when empty); for `replay`, the recording; for `agent`, the run file.
 		files: {string}
+		-- `run`: one compiled spec file from anywhere, run as the only spec, with the specs folder still on the Lua
+		-- path for its requires and its config.
+		file: string
+		-- With `file`, the module name it runs as, default "<specs package>.<its name without .lua>".
+		module: string
+		-- Whether a long spec file may be split across processes (default true; never while recording).
+		shard: boolean
+		-- A timing file kept outside `out` (shared by checkouts): read when <out>/timing.json is missing, and
+		-- written beside it after every run.
+		timing: string
 		grep: string
 		update_snapshots: boolean
 		save_screenshots: boolean
@@ -119,11 +131,22 @@ options.OPTIONS = {
 	option("only", "list", "[spec ...]", "Only these spec files (the words after run; default every one)", {
 		flag = "",
 	}),
+	option("file", "string", "<path.lua>", "Run this one compiled spec file instead of the specs folder's", {
+		path = true,
+	}),
+	option("module", "string", "<name>", "With --file, the module it runs as (default <specs>.<file name>)"),
 	option("grep", "string", "<text>", "Only tests whose full title contains this"),
 	option("update_snapshots", "boolean", "", "Write screenshots as the new goldens"),
 	option("save_screenshots", "boolean", "", "Keep each screenshot beside the report and compare none"),
 	option("headed", "boolean", "", "Show the window instead of drawing offscreen"),
 	option("workers", "integer", "<n>", "Processes at once (default: free cores, at least 2)"),
+	option("shard", "boolean", "", "Never split a long spec file across processes (shard = false)", {
+		flag = "--no-shard",
+		off = true,
+	}),
+	option("timing", "string", "<path>", "A timing file shared by checkouts, used when <out> has none", {
+		path = true,
+	}),
 	-- CHAPERONE_RECORD=1 already means "record real play" (`love .` with chaperone in the build)
 	option("record", "boolean", "", "Record each test's video and timeline (needs ffmpeg on the PATH)", {
 		env = "CHAPERONE_RECORD_TESTS",
@@ -360,7 +383,7 @@ local function read_argv(argv: {string}): options.Command, {string: any}, {strin
 				return nil, nil, nil, ("unknown command %q"):format(a)
 			end
 		elseif o and o.kind == "boolean" then
-			set[o.key] = true
+			set[o.key] = not o.off
 		elseif o then
 			local v = argv[i + 1]
 			if v == nil then
@@ -498,6 +521,19 @@ function options.parse(argv: {string}, env: (function(string): string), read?: o
 	o.agent = get("agent") as string
 	o.agents = get("agents") as {string: {string: any}}
 	o.agents_file = get("agents_file") as string
+	o.file = get("file") as string
+	o.module = get("module") as string
+	o.shard = get("shard") ~= false
+	o.timing = get("timing") as string
+	if o.file and command ~= "run" then
+		return nil, where("file") .. " is for run"
+	elseif o.file and #o.files > 0 then
+		return nil, where("file") .. " runs one file: leave out the spec names"
+	elseif o.module and not o.file then
+		local place = values.module.place
+		local file_name = place == "file" and "file" or name(BY_KEY.file, place)
+		return nil, ("%s needs %s"):format(where("module"), file_name)
+	end
 	if o.workers and o.workers < 1 then
 		return nil, where("workers") .. " takes 1 or more"
 	end
